@@ -3,7 +3,7 @@
 // que não têm nada para você: cartão feito e sem cartão. Cada uma fechada vai para o histórico.
 
 const { bare, isOpen } = require('./links');
-const { taskOf, split, plain, agentsOf, closable, PROMPT } = require('./cards');
+const { taskOf, split, plain, agentsOf, closable } = require('./cards');
 
 const HOUR = 3600 * 1000;
 const IDLES = [
@@ -20,10 +20,10 @@ const GROUPS = [
 ];
 
 const idleOf = (id) => (IDLES.find((i) => i.id === id) || IDLES[1]).ms;
-/** Hibernated or ended; with [within] (one manager's tabs), also a tab at rest or waiting at a prompt, if it is one of those. */
+/** Hibernated or ended; with [within] (one manager's tabs), also a tab at rest, if it is one of those. */
 const parked = (s, within = null) =>
   s.kind === 'claude' && Boolean(s.sessionId) && !s.focused && !s.onScreen && !agentsOf(s) &&
-  (within ? within.has(s.id) && (s.hibernated || s.exited || closable(s) || PROMPT.has(s.status)) : Boolean(s.hibernated || s.exited));
+  (within ? within.has(s.id) && (s.hibernated || s.exited || closable(s)) : Boolean(s.hibernated || s.exited));
 
 function age(ms) {
   const h = Math.floor(ms / HOUR);
@@ -45,8 +45,7 @@ function candidates(links, sessions, { idle = DEFAULT_IDLE, now = Date.now(), to
     const n = key ? links.nodes[key] : null;
     const card = (n && n.parent && n.card) || null;
     const boss = Boolean(key && leads(key));
-    const asking = PROMPT.has(s.status);
-    const midTurn = Boolean(n && n.busy) || asking;
+    const midTurn = Boolean(n && n.busy);
     const keep = Boolean(card && card.state === 'done' && card.keepOpen);
     const group = boss || midTurn || keep ? 'open' : !card ? 'free' : card.state === 'done' ? 'done' : 'open';
     const name = bare((n && n.name) || s.title) || s.id;
@@ -55,7 +54,7 @@ function candidates(links, sessions, { idle = DEFAULT_IDLE, now = Date.now(), to
     const sub = boss
       ? 'gerente com sessões abertas embaixo'
       : midTurn
-        ? asking ? 'com uma pergunta aberta na aba' : 'parou no meio do turno'
+        ? 'parou no meio do turno'
         : keep
           ? `o gerente pediu para manter aberta: ${card.doneBecause || card.headline || ''}`.replace(/: $/, '')
           : group === 'done'

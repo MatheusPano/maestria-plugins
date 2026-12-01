@@ -83,13 +83,16 @@ function waitSince(card, session) {
   return (replied && replied.at) || (card && (card.since || card.at)) || (session && session.reply && session.reply.at) || 0;
 }
 
-/** Waiting on you for longer than [ms] (0 = never), counted only from a needs_you card or a reply after the card; a fresh prompt or stall never is. */
+/** Waiting on you for longer than [ms] (0 = never), from the last needs_you card or the reply after it; a live prompt or a stall never is. */
 function staleOf(card, session, ms, now = Date.now()) {
-  if (!ms || !card || stateOf(card, session, now) !== 'needs_you') return false;
+  if (!ms || !card || (session && (session.needsYou || PROMPT.has(session.status))) || stateOf(card, session, now) !== 'needs_you') return false;
   const replied = repliedOf(card, session);
-  const since = replied ? replied.at : card.state === 'needs_you' ? card.since || card.at : 0;
+  const since = replied ? replied.at : card.state === 'needs_you' ? card.at || card.since : 0;
   return Boolean(since) && now - since > ms;
 }
+
+const loose = (t) => String(t || '').toLowerCase().replace(/[\s.?!:;,…]+/g, ' ').trim();
+const sameText = (a, b) => loose(a) === loose(b);
 
 const hex = (h) => 0xff000000 + parseInt(String(h).replace('#', ''), 16);
 const pad = (n) => String(n).padStart(2, '0');
@@ -252,7 +255,7 @@ function cardData({ key, node, session, card }, live, ui, now, thumbs = null) {
       : replied
       ? c.answered ? `${c.answered.message ? 'Você escreveu' : 'Você respondeu'}: ${c.answered.text}` : c.headline || ''
       : state === 'working' && c.answered ? `Enviada às ${clock(c.answered.at)}${c.answered.via === 'manager' ? ' para o gerente: a aba estava num prompt.' : ': a vez é da sessão.'}`
-      : c.headline && (kind === 'question' || kind === 'approve') ? action.text : '',
+      : c.headline && (kind === 'question' || kind === 'approve') && !sameText(c.headline, action.text) ? action.text : '',
     reply: shownReply ? plain(shownReply.text) : '',
     replyLong: Boolean(shownReply) && shownLines(plain(shownReply.text)) > REPLY_LINES,
     ...badgeOf(state, kind, flag, session),
@@ -510,4 +513,4 @@ function panel(links, key, sessions, library, ui, now) {
   return { title: `painel · ${data.name}`, rfw: { library, root: 'root' }, data };
 }
 
-module.exports = { hours, staleOf, waitSince, running, closable, split, flagOf, STALL_MS, agentsOf, commandsOf, behindOf, behind, ALL, panel, managers, managerKeys, board, detail, cardData, liveOf, stateOf, taskOf, STATES, MAX_BULLETS, PROMPT, RESTING, waitOf, repliedOf, plain };
+module.exports = { sameText, hours, staleOf, waitSince, running, closable, split, flagOf, STALL_MS, agentsOf, commandsOf, behindOf, behind, ALL, panel, managers, managerKeys, board, detail, cardData, liveOf, stateOf, taskOf, STATES, MAX_BULLETS, PROMPT, RESTING, waitOf, repliedOf, plain };

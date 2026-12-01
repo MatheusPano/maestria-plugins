@@ -6,7 +6,7 @@ const { tinted, colorOf, isOpen, bare } = require('./links');
 const history = require('./history');
 const closer = require('./closer');
 const { typeInto } = require('./wake');
-const { STATES, MAX_BULLETS, RESTING, PROMPT, agentsOf, commandsOf, behindOf, behind, running, stateOf, flagOf } = require('./cards');
+const { STATES, MAX_BULLETS, RESTING, PROMPT, agentsOf, commandsOf, behindOf, behind, running, stateOf, flagOf, sameText } = require('./cards');
 const relay = require('./relay');
 const modelOf = require('./model');
 const { proofOf, audioOf, ProofError } = require('./proof');
@@ -16,10 +16,11 @@ const LINK = 'maestria://maestria.sessions';
 const cardLink = (tabId) => `${LINK}/card/${tabId}`;
 const panelLink = (tabId) => `${LINK}/panel/${tabId}`;
 const MAX_OPTIONS = 6;
+const HEADLINE_MAX = 100;
 const CONFIRM_STEPS = 20;
 const CONFIRM_STEP_MS = 250;
 
-const ok = (v) => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v, null, 2) }] });
+const ok = (v) => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v) }] });
 const fail = (s) => ({ content: [{ type: 'text', text: String(s) }], isError: true });
 
 class ToolError extends Error {}
@@ -45,7 +46,7 @@ async function currentTab(ctx, tabId) {
   return ctx.links.current(tabId) || tabId;
 }
 
-const moved = (asked, tabId) => (asked && asked !== tabId ? { tabIdChanged: { from: asked, to: tabId, note: 'the Maestria restarted and this session got a new tabId; use the new one' } } : {});
+const moved = (asked, tabId) => (asked && asked !== tabId ? { tabIdChanged: { from: asked, to: tabId } } : {});
 
 async function liveTab(ctx, tabId) {
   const s = (await sessionsOf(ctx)).find((x) => x.id === tabId && isOpen(x));
@@ -137,26 +138,28 @@ function queuedOf(sent, tabId) {
   return q.length ? { unconfirmedSends: q.map((m) => ({ text: m.text.length > 200 ? `${m.text.slice(0, 200)}…` : m.text, at: new Date(m.at).toISOString() })) } : {};
 }
 
-const LEAN_MESSAGE = 200;
+const LEAN_MESSAGE = 160;
+const LEAN_TRUNK = new Set(['main', 'master', 'develop', 'dev', 'HEAD']);
 
-/** The few fields a manager needs to act on a session; `all: true` returns the full summary instead. */
+/** The few fields a manager needs to act on a session, without what it wrote itself (its own headline); `all: true` returns the full summary instead. */
 function lean(s, links, sent, replyOf) {
   const full = summary(s, links, sent, replyOf);
-  const message = full.lastMessage && full.lastMessage.length > LEAN_MESSAGE ? `${full.lastMessage.slice(0, LEAN_MESSAGE)}…` : full.lastMessage;
+  const auto = full.cardAuto && full.cardHeadline;
+  const message = auto ? null : full.lastMessage && full.lastMessage.length > LEAN_MESSAGE ? `${full.lastMessage.slice(0, LEAN_MESSAGE)}…` : full.lastMessage;
   return {
     tabId: full.tabId,
-    title: full.title,
+    title: bare(full.title),
     status: full.status,
     ...(full.needsYou ? { needsYou: true } : {}),
     ...(full.backgroundAgents ? { backgroundAgents: full.backgroundAgents } : {}),
     ...(full.backgroundCommands ? { backgroundCommands: true } : {}),
-    branch: full.branch,
-    ...(message ? { lastMessage: message } : {}),
-    ...(full.card ? { cardState: full.cardState, cardHeadline: full.cardHeadline } : {}),
+    ...(full.branch && !LEAN_TRUNK.has(full.branch) ? { branch: full.branch } : {}),
+    ...(message && !(full.cardState === 'done' && !full.cardShows) ? { lastMessage: message } : {}),
+    ...(full.card ? { cardState: full.cardState } : {}),
+    ...(auto ? { cardAuto: full.cardHeadline } : {}),
     ...(full.cardShows ? { cardShows: full.cardShows } : {}),
-    ...(full.cardFlag ? { cardFlag: full.cardFlag } : {}),
-    ...(full.cardAuto ? { cardAuto: true } : {}),
-    ...(full.unconfirmedSends ? { unconfirmedSends: full.unconfirmedSends } : {}),
+    ...(full.cardFlag ? { cardFlag: full.cardFlag.split(':')[0] } : {}),
+    ...(full.unconfirmedSends ? { unconfirmedSends: full.unconfirmedSends.map((m) => m.text) } : {}),
   };
 }
 
@@ -187,7 +190,7 @@ function takeAnswers(ctx, sessions = []) {
   if (!n) return {};
   const out = {};
   if (n.inbox && n.inbox.length) {
-    out.answers = n.inbox;
+    out.answers = n.inbox.map(({ tabId, title, text, via }) => ({ tabId, title, text, ...(via && via !== 'terminal' ? { via } : {}) }));
     n.inbox = [];
   }
   if (n.events && n.events.length) {
@@ -196,6 +199,26 @@ function takeAnswers(ctx, sessions = []) {
   }
   if (Object.keys(out).length) ctx.save();
   return out;
+}
+
+/** Runs [one] for each of [tabIds] (or the single [tabId]); a failure on one tab is reported and does not stop the others. */
+async function each({ tabIds, ...args }, ctx, one) {
+  if (tabIds == null) {
+    if (!args.tabId) throw new ToolError('tabId é obrigatório (ou tabIds).');
+    return one(args, ctx);
+  }
+  if (!Array.isArray(tabIds) || !tabIds.length) throw new ToolError('tabIds precisa ser uma lista com pelo menos um tabId.');
+  if (args.tabId) throw new ToolError('passe tabId ou tabIds, não os dois.');
+  const results = [];
+  for (const tabId of [...new Set(tabIds.map(String))]) {
+    try {
+      results.push({ tabId, ...JSON.parse((await one({ ...args, tabId }, ctx)).content[0].text) });
+    } catch (e) {
+      if (!(e instanceof ToolError) && ctx.log) ctx.log('tabIds:', e.message);
+      results.push({ tabId, error: e && e.message ? e.message : String(e) });
+    }
+  }
+  return ok({ results });
 }
 
 async function send({ tabId: asked, text }, ctx) {
@@ -221,14 +244,10 @@ async function send({ tabId: asked, text }, ctx) {
   const busy = running(ready);
   const delivered = await confirmed(ctx, tabId, body, sentAt);
   return ok({
-    tabId,
     ...moved(asked, tabId),
-    sent: true,
     delivered,
-    ...(delivered && busy ? { intoRunningTurn: 'the session was mid-turn: Claude Code took the message at once and shows it to the model at its next step, after any earlier message' } : {}),
-    ...(delivered === false ? { notConfirmed: 'typed, but the session has not taken it as a prompt yet (it may still sit in its input box); sessions_list lists it under unconfirmedSends until it does' } : {}),
-    woke: Boolean(s.hibernated),
-    wasBusy: busy,
+    ...(delivered && busy ? { intoRunningTurn: true } : {}),
+    ...(s.hibernated ? { woke: true } : {}),
     ...(before.length ? { earlierUnconfirmed: before.map((m) => m.text) } : {}),
   });
 }
@@ -285,7 +304,7 @@ async function close({ tabId: asked }, ctx) {
   ctx.save();
   const body = `${entry.name}: ${history.whatOf(entry)}`;
   await ctx.request('window.notify', { title: 'Sessão fechada pelo gerente', body }).catch(() => ctx.request('window.showBanner', { text: `fechada: ${body}` }).catch(() => {}));
-  return ok({ tabId, ...moved(asked, tabId), closed: true });
+  return ok({ ...moved(asked, tabId), closed: true });
 }
 
 function optionsOf(raw) {
@@ -359,6 +378,8 @@ async function card({ tabId: asked, state, headline, bullets, action, proof, don
   const list = (Array.isArray(bullets) ? bullets : []).map((b) => String(b).trim()).filter(Boolean);
   if (list.length > MAX_BULLETS) throw new ToolError(`No máximo ${MAX_BULLETS} bullets por cartão.`);
   const act = actionOf(action);
+  const title = headline ? String(headline).trim() : null;
+  const shortTitle = title && act && sameText(title, act.text) ? null : title;
   const tabId = await currentTab(ctx, asked);
   if (tabId === ctx.tabId) throw new ToolError('O cartão é de uma sessão que você abriu, não de você: passe o tabId dela.');
   const mine = ctx.links.byTab(ctx.tabId);
@@ -379,13 +400,14 @@ async function card({ tabId: asked, state, headline, bullets, action, proof, don
     throw e;
   }
   let warnings = [];
+  if (shortTitle && Array.from(shortTitle).length > HEADLINE_MAX) warnings.push(`headline has ${Array.from(shortTitle).length} chars: keep it under ${HEADLINE_MAX}, with the question or command only in action.text`);
   if (state === 'done') {
     const found = ctx.prsOf ? ctx.prsOf(s) : [];
     const checked = await doneChecks(s, [...((staged && staged.prs) || []).map((p) => p.url), ...found], ctx);
     if (checked.blockers.length) {
       throw new ToolError(`Ainda não é done: ${checked.blockers.join('; ')}. Use needs_you (com o PR em proof) ou working, e diga ao usuário o que falta.`);
     }
-    warnings = checked.warnings;
+    warnings = [...warnings, ...checked.warnings];
   }
   const parent = await parentOf(ctx);
   if (!parent) throw new ToolError('Só um gerente escreve cartões: chame de uma sessão da Maestria.');
@@ -400,7 +422,7 @@ async function card({ tabId: asked, state, headline, bullets, action, proof, don
   const now = Date.now();
   links.nodes[key].card = {
     state,
-    headline: headline ? String(headline).trim() : null,
+    headline: shortTitle,
     bullets: list,
     action: act,
     proof: staged,
@@ -415,11 +437,11 @@ async function card({ tabId: asked, state, headline, bullets, action, proof, don
   };
   ctx.save();
   if (ctx.showPanel) await ctx.showPanel(links.rootOf(key));
-  const closing = state === 'done' && keepOpen !== true ? { closes: 'a aba fecha sozinha quando a sessão parar e vai para o histórico; depois disso só você a retoma pelo painel (keepOpen: true mantém aberta)' } : {};
-  return ok({ tabId, ...moved(asked, tabId), state, ...closing, cards: links.subtree(links.rootOf(key)).length - 1, link: cardLink(tabId), panel: panelLink(ctx.tabId), ...(warnings.length ? { warnings } : {}), ...takeAnswers(ctx, await sessionsOf(ctx)) });
+  const closing = state === 'done' && keepOpen !== true ? { closes: 'a aba fecha sozinha quando a sessão parar' } : {};
+  return ok({ ...moved(asked, tabId), ...closing, link: cardLink(tabId), panel: panelLink(ctx.tabId), ...(warnings.length ? { warnings } : {}), ...takeAnswers(ctx, await sessionsOf(ctx)) });
 }
 
-const HANDLERS = { sessions_open: open, sessions_list: list, sessions_send: send, sessions_rename: rename, sessions_card: card, sessions_close: close };
+const HANDLERS = { sessions_open: open, sessions_list: list, sessions_send: (a, ctx) => each(a, ctx, send), sessions_rename: rename, sessions_card: card, sessions_close: (a, ctx) => each(a, ctx, close) };
 
 async function handle(name, args, ctx) {
   const fn = HANDLERS[name];

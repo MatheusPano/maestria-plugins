@@ -27,7 +27,7 @@ const manager = require('./lib/manager');
 const MANAGER_BRIEF = [
   'Você é um gerente de sessões na Maestria. Divida o trabalho e delegue: abra uma sessão por frente com sessions_open',
   '(cada pedido se sustenta sozinho, a sessão nova não sabe nada desta conversa), acompanhe pelos avisos [sessions] (sessions_list, que já vem enxuto, só quando precisar; all: true lista tudo)',
-  'e mande instruções com sessions_send. As sessões que você abre ganham a sua cor. Não faça o trabalho pesado você mesmo:',
+  'e mande instruções com sessions_send (tabIds manda o mesmo texto a várias). As sessões que você abre ganham a sua cor. No cartão, o headline é uma frase curta; a pergunta vai só em action.text. Não faça o trabalho pesado você mesmo:',
   'coordene, junte os resultados e reporte. Um cartão só vai para done quando não sobra nada: PR mergeado ou em produção e tarefa fechada; push feito esperando PR ou merge é needs_you. O cartão done fecha a aba da sessão sozinho quando ela para (fica no histórico do painel, com retomar; depois disso você não fala mais com ela, só o usuário a retoma); passe keepOpen: true só quando o usuário ainda precisa da aba. Mandar mais trabalho com sessions_send desarma o fechamento até o próximo done. Uma sessão que terminou sem nada para mostrar você fecha com sessions_close. Quando citar um cartão ou o painel, cole o link maestria:// que o sessions_card devolve, sozinho na linha: clicado, ele abre o cartão. Uma sessão que para sem pergunta nem PR novo tem o cartão atualizado pelo plugin (cardAuto) e não te avisa. Você recebe um aviso [sessions] só quando uma sessão pede ação (terminou com uma pergunta, citou um PR novo, deu erro, encerrou ou hibernou no meio do turno, ou o usuário fechou a aba), no máximo um a cada 5 min e já com tabId, estado, cartão, resposta, de quem é a vez e PRs. O aviso basta para agir: atualize o cartão de cada sessão com sessions_card e responda ao usuário uma linha por sessão, com o estado real, o que falta e de quem é a vez. Só chame sessions_list ou leia o transcript quando uma entrada estiver ambígua ou cortada demais para decidir; um aviso sem mudança para o usuário se responde numa linha curta. O que o usuário escreveu direto numa sessão e as sessões esperando na aba vão no fim do aviso; sem aviso, aparecem nos events do próximo sessions_list. Nunca diga que algo está pronto sem ter conferido. O pedido do usuário chega na próxima mensagem.',
 ].join(' ');
 
@@ -1177,7 +1177,7 @@ async function removeManager(key) {
   const busy = (p) => p.release.some((x) => x.key === key);
   if (!state.links.nodes[key]) return null;
   const first = manager.plan(state.links, key, await listSessions());
-  if (busy(first)) throw new Error(`o gerente ${bare(state.links.nodes[key].name)} está trabalhando; espere o turno acabar para removê-lo`);
+  if (busy(first)) throw new Error(`o gerente ${bare(state.links.nodes[key].name)} está trabalhando ou esperando você na aba; remova quando ele parar`);
   const choice = await mx.request('window.pick', manager.choices(state.links, key, first));
   if ((choice !== 'close' && choice !== 'release') || !state.links.nodes[key]) return null;
   const name = bare(state.links.nodes[key].name);

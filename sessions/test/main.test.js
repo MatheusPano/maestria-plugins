@@ -882,7 +882,7 @@ test('fim de turno só acorda o gerente quando a sessão parou de vez; a aba fec
     await changed();
     const got = toManager(before);
     assert.equal(got.length, 1);
-    assert.match(got[0], /^\[sessions\] 1 sessão pede você[\s\S]*"st" \[tabId st\] parou há 1 min[\s\S]*cartão: working "rodando" → atualize/);
+    assert.match(got[0], /^\[sessions\] 1 sessão pede você[\s\S]*"st" \[tabId st\] parou há 1 min[\s\S]*cartão: working → atualize/);
 
     const mark = calls.length;
     sessions.splice(sessions.indexOf(tab), 1);

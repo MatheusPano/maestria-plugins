@@ -87,6 +87,10 @@ test('a prompt that just opened on an old working card is not stale: only a need
   const col = board(l, g, asking, { staleMs: DAY }, NOW).cols[0];
   assert.deepEqual([col.count, col.stale], ['2', '2 paradas há mais de 1 dia']);
   assert.equal(sidebar(l, asking, { staleMs: DAY }, NOW).badge, '2');
+  const prompted = sessions.map((s) => (s.id === 'old1' ? { ...s, status: 'waitingAnswer', needsYou: true } : s));
+  assert.equal(board(l, g, prompted, { staleMs: DAY }, NOW).cols[0].count, '2', 'a live prompt on an old card stays in the red count');
+  l.nodes[k.old2].card = { ...l.nodes[k.old2].card, at: NOW - HOUR };
+  assert.equal(board(l, g, sessions, { staleMs: DAY }, NOW).cols[0].stale, '1 parada há mais de 1 dia', 'a card reposted today is not stale');
 });
 
 test('one manager\'s cleanup: only its tabs, and tabs at rest (not only hibernated ones) come', () => {
@@ -101,8 +105,7 @@ test('one manager\'s cleanup: only its tabs, and tabs at rest (not only hibernat
   const mine = cleanup.candidates(l, all, opts(within));
   assert.deepEqual(mine.map((c) => [c.tabId, c.group]), [['old2', 'open'], ['old1', 'open']], 'the running, the recent and the outside one stay');
   const asking = [...all.filter((s) => s.id !== 'old1'), { id: 'old1', kind: 'claude', title: 'old1', status: 'waitingAnswer', needsYou: true, sessionId: 's-old1' }];
-  const prompt = cleanup.candidates(l, asking, opts(within)).find((c) => c.tabId === 'old1');
-  assert.deepEqual([prompt.group, prompt.sub], ['open', 'com uma pergunta aberta na aba'], 'a tab at a prompt comes, unchecked');
+  assert.equal(cleanup.candidates(l, asking, opts(within)).some((c) => c.tabId === 'old1'), false, 'a tab at a prompt would lose its pending call: it stays');
 });
 
 test('removing a manager: closes what rests, releases what runs, drops what is closed; the confirmation says so', () => {

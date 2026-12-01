@@ -173,7 +173,7 @@ function rows(links, sessions, ui = {}, now = Date.now()) {
     if (stale.length) {
       out.push({
         title: unstaled[key] ? 'esconder as paradas' : `${stale.length} parada${stale.length > 1 ? 's' : ''} há mais de ${hours(staleMs)}`,
-        subtitle: unstaled[key] ? undefined : 'fora da contagem; "fechar as paradas" no menu do gerente',
+        subtitle: unstaled[key] ? undefined : 'fora da contagem vermelha',
         icon: 'clock',
         tone: 'yellow',
         indent: depth + 1,

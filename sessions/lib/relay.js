@@ -45,11 +45,11 @@ function lastAsk(text) {
 }
 /** De quem é a vez: pelo estado da aba, pelo erro, por uma pergunta no fim da resposta e por um PR novo. */
 function turnOf(s, fresh, errored = false) {
-  if (s.needsYou || PROMPT.has(s.status)) return 'do usuário: a aba espera uma permissão ou resposta';
-  if (errored) return 'do gerente: a sessão parou com erro; mande retomar ou avise o usuário';
-  if (s.reply && s.reply.text && QUESTION.test(lastAsk(s.reply.text))) return 'do usuário: a resposta termina com uma pergunta (veja se pede decisão, aprovação, commit ou teste)';
-  if (fresh.length) return 'do usuário: PR novo esperando revisão ou merge';
-  return 'ninguém pediu nada ao usuário: a sessão parou por conta própria';
+  if (s.needsYou || PROMPT.has(s.status)) return 'usuário (permissão ou pergunta na aba)';
+  if (errored) return 'gerente (erro: mande retomar ou avise)';
+  if (s.reply && s.reply.text && QUESTION.test(lastAsk(s.reply.text))) return 'usuário (a resposta termina com pergunta)';
+  if (fresh.length) return 'usuário (PR novo)';
+  return 'ninguém (parou por conta própria)';
 }
 
 /** As mensagens que o plugin pôs numa aba (do gerente ou do painel), pra não contar como digitadas por você. */
@@ -205,12 +205,12 @@ function block(links, key, events, sessions, now) {
     : e.kind === 'closed' ? `foi fechada pelo usuário${e.text ? ` ${e.text}` : ''}`
     : e.kind === 'interrupted' ? INTERRUPTED(e)
     : !s ? 'fechou'
-    : `parou há ${Math.max(1, Math.round((now - e.at) / 60000))} min (${s.hibernated ? 'hibernada' : s.statusLabel || s.status}, nada em segundo plano)`);
+    : `parou há ${Math.max(1, Math.round((now - e.at) / 60000))} min${s.hibernated ? ' (hibernada)' : ''}`);
   const tab = s ? ` [tabId ${s.id}]` : '';
   const out = [`- "${name}"${tab} ${[...new Set(what)].join('; ')}.`];
-  if (!s && !events.some((e) => e.kind === 'interrupted')) out.push(`  a aba está fechada: o cartão${card ? ` (${card.state})` : ''} fica como está; só o usuário a retoma pelo painel`);
-  else if (card) out.push(`  cartão: ${card.state}${card.headline ? ` "${quoted(card.headline)}"` : ''}${card.state === 'working' ? ' → atualize' : ''}`);
-  else out.push('  sem cartão → poste um com sessions_card');
+  if (!s && !events.some((e) => e.kind === 'interrupted')) out.push(`  aba fechada: o cartão${card ? ` (${card.state})` : ''} fica; só o usuário retoma`);
+  else if (card) out.push(`  cartão: ${card.state}${card.auto && card.headline ? ` (do plugin) "${quoted(card.headline)}"` : ''}${card.state === 'working' ? ' → atualize' : ''}`);
+  else out.push('  sem cartão → poste um');
   if (s && s.reply && s.reply.text) {
     const r = excerpt(s.reply.text);
     out.push(`  resposta${r.cut ? ' (cortada no meio)' : ''}: "${r.text}"`);
@@ -226,8 +226,8 @@ const INTERRUPTED = (e) =>
   e.text === 'exited' ? 'teve o claude encerrado no meio do turno (a aba ficou sem processo: só o usuário a retoma, pelo painel ou pela aba)'
   : `${e.text === 'hibernated' ? 'hibernou' : 'encerrou'} no meio do turno (o trabalho em andamento parou; mande retomar com sessions_send, que acorda a aba)`;
 
-const HEAD = (n) => `[sessions] ${n === 1 ? '1 sessão pede' : `${n} sessões pedem`} você (aviso automático do plugin, não é mensagem do usuário):`;
-const TAIL = 'Este aviso basta para agir: atualize o cartão de cada sessão com sessions_card (o tabId vai acima; o done fecha a aba) e responda ao usuário uma linha por sessão, com estado real, o que falta e de quem é a vez. Não chame sessions_list nem leia o transcript, a não ser que uma entrada esteja ambígua ou cortada demais para decidir. Se nada mudou para o usuário, responda numa linha curta.';
+const HEAD = (n) => `[sessions] ${n === 1 ? '1 sessão pede' : `${n} sessões pedem`} você (aviso do plugin, não do usuário):`;
+const TAIL = 'Atualize os cartões com sessions_card e responda uma linha por sessão; sessions_list só se algo estiver ambíguo.';
 
 /** O aviso ao gerente: uma entrada por sessão que pede ação, já com o resumo; as sessões que esperam na aba e o que o usuário escreveu direto vão no fim. */
 function digest(links, events, sessions, now = Date.now(), { waiting = [], asking = [], direct = [] } = {}) {
@@ -237,11 +237,11 @@ function digest(links, events, sessions, now = Date.now(), { waiting = [], askin
   const ask = asking.filter((k) => !byKey.has(k));
   waiting = waiting.filter((k) => !byKey.has(k));
   const rest = [
-    waiting.length ? `${waiting.length === 1 ? 'Acabou' : 'Acabaram'} de parar: ${waiting.map((k) => `"${nameOf(links, k, sessions)}"`).join(', ')}; aviso se não ${waiting.length === 1 ? 'voltar' : 'voltarem'} a rodar.` : '',
-    ask.length ? `Esperando o usuário na aba (permissão ou pergunta): ${ask.map((k) => `"${nameOf(links, k, sessions)}"`).join(', ')} → cartão needs_you, e o usuário responde na aba.` : '',
+    waiting.length ? `${waiting.length === 1 ? 'Acabou' : 'Acabaram'} de parar (aviso se não ${waiting.length === 1 ? 'voltar' : 'voltarem'}): ${waiting.map((k) => `"${nameOf(links, k, sessions)}"`).join(', ')}.` : '',
+    ask.length ? `Esperando o usuário na aba: ${ask.map((k) => `"${nameOf(links, k, sessions)}"`).join(', ')} → needs_you.` : '',
     ...lines(links, direct, sessions),
   ].filter(Boolean);
-  return [HEAD(byKey.size), ...body, ...(rest.length ? rest : ['Sem outras novidades.']), TAIL].join('\n');
+  return [HEAD(byKey.size), ...body, ...rest, TAIL].join('\n');
 }
 
 const ASK = 'AskUserQuestion';
