@@ -42,7 +42,7 @@ function subtitleOf(st, card, session) {
   const replied = repliedOf(card, session);
   if (replied) return `Respondeu: ${plain(replied.text).split('\n').find((l) => l.trim()) || ''}`;
   const flag = flagOf(card, session);
-  if (flag === 'stalled') return `parou? ${(card && card.headline) || 'o cartão dizia trabalhando'}`;
+  if (flag === 'stalled') return `parou: ${(card && card.headline) || 'o cartão dizia trabalhando'}`;
   if (flag === 'interrupted') return `interrompida: ${(card && card.headline) || 'parou no meio do trabalho'}`;
   if (st === 'needs_you' && card && card.state === 'needs_you') return card.headline || (card.action && card.action.text) || waitOf(session);
   if (st === 'needs_you') return waitOf(session);

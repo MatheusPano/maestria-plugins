@@ -437,7 +437,7 @@ test('cartão "working" com a aba parada há mais de 3 min vira "parou?", com a 
   ];
   const c = cols(board(l, g, sessions, {}, NOW));
   assert.deepEqual(c.needs_you.map((x) => [x.title, x.badge, x.kind, x.headline, x.context, x.reply]), [
-    ['p', 'parou?', 'reply', 'Parada há 10 min, mas o cartão dizia que estava trabalhando.', 'No cartão: pausada: esperando a NinePay', 'preciso do acesso ao DNS'],
+    ['p', 'parou', 'reply', 'Parou há 10 min sem concluir: o cartão ainda diz "trabalhando".', 'No cartão: pausada: esperando a NinePay', 'preciso do acesso ao DNS'],
   ]);
   assert.deepEqual(c.working.map((x) => [x.title, x.badge]), [['q', '']]);
 });

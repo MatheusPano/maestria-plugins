@@ -158,7 +158,7 @@ const WAITS = { waitingAnswer: 'Pergunta na aba.', waitingPermission: 'Permissã
 const waitOf = (session) => WAITS[session && session.status] || `Esperando você na aba (${(session && session.statusLabel) || 'pergunta'}).`;
 
 const BADGES = {
-  stalled: ['parou?', 'yellow'],
+  stalled: ['parou', 'yellow'],
   interrupted: ['interrompida', 'red'],
   wait: ['na aba', 'red'],
   question: ['decisão', 'red'],
@@ -201,7 +201,7 @@ function cardData({ key, node, session, card }, live, ui, now, thumbs = null) {
   const canMessage = Boolean(session) && !asks && !['question', 'approve', 'reply'].includes(kind);
   const playing = ui.playing && ui.playing.key === key ? ui.playing.id : null;
   const headline =
-    (flag === 'stalled' && `Parada há ${Math.max(3, Math.round((now - idleSince(c, session)) / 60000))} min, mas o cartão dizia que estava trabalhando.`) ||
+    (flag === 'stalled' && `Parou há ${Math.max(3, Math.round((now - idleSince(c, session)) / 60000))} min sem concluir: o cartão ainda diz "trabalhando".`) ||
     (flag === 'interrupted' && (!session ? 'A aba fechou no meio do trabalho.' : session.hibernated ? 'A aba hibernou no meio do trabalho.' : 'A sessão encerrou no meio do trabalho.')) ||
     (tabAsks && waitOf(session)) ||
     (replied && (c.answered ? 'Respondeu, esperando você.' : 'Parou, esperando você.')) ||
