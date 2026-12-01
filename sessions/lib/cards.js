@@ -77,6 +77,20 @@ function stateOf(card, session, now = Date.now()) {
   return running(session) ? 'working' : 'done';
 }
 
+/** Since when the session waits on you: its last reply after the card, or the card's own clock. */
+function waitSince(card, session) {
+  const replied = repliedOf(card, session);
+  return (replied && replied.at) || (card && (card.since || card.at)) || (session && session.reply && session.reply.at) || 0;
+}
+
+/** Waiting on you for longer than [ms] (0 = never), counted only from a needs_you card or a reply after the card; a fresh prompt or stall never is. */
+function staleOf(card, session, ms, now = Date.now()) {
+  if (!ms || !card || stateOf(card, session, now) !== 'needs_you') return false;
+  const replied = repliedOf(card, session);
+  const since = replied ? replied.at : card.state === 'needs_you' ? card.since || card.at : 0;
+  return Boolean(since) && now - since > ms;
+}
+
 const hex = (h) => 0xff000000 + parseInt(String(h).replace('#', ''), 16);
 const pad = (n) => String(n).padStart(2, '0');
 const clock = (ms) => {
@@ -102,7 +116,7 @@ const ANSWER_HINTS = { wait: 'responda aqui: vai para a aba quando ela sair da p
 /** "1.2M tokens/h · contexto 80k"; an idle tab shows only its context. */
 const tokensOf = (u) => (!u ? '' : [u.perHour ? `${compact(u.perHour)} tokens/h` : '', u.context ? `contexto ${compact(u.context)}` : ''].filter(Boolean).join(' · '));
 
-const UI = () => ({ picked: {}, rejecting: {}, clears: {}, open: {}, writing: {}, playing: null, expanded: null });
+const UI = () => ({ picked: {}, rejecting: {}, clears: {}, open: {}, writing: {}, playing: null, expanded: null, staleMs: 0, showStale: false });
 
 /** Tira o "TASK#123" do começo do título: ele já vai na coluna do número. */
 function split(title, task) {
@@ -216,7 +230,7 @@ function cardData({ key, node, session, card }, live, ui, now, thumbs = null) {
     !session && !node.free && !String(key).startsWith('@') && { action: `resume:${key}`, label: 'retomar a conversa', icon: 'play' },
   ].filter(Boolean);
   const lastTurn = session && session.reply ? session.reply.at : null;
-  const since = (replied && replied.at) || c.since || c.at || lastTurn || now;
+  const since = waitSince(card, session) || now;
   const activity = (session && session.activity) || {};
   return {
     state,
@@ -226,6 +240,7 @@ function cardData({ key, node, session, card }, live, ui, now, thumbs = null) {
     color: node.free ? FREE : hex(colorOf(node.color).hex),
     waiting: state === 'needs_you' ? ago(since, now) : '',
     waitingSince: since,
+    stale: staleOf(card, session, ui.staleMs, now),
     tokens: tokensOf(session && session.usage),
     hasTokens: Boolean(tokensOf(session && session.usage)),
     age: !card && !lastTurn ? '' : state === 'needs_you' ? ago(since, now) : state === 'working' ? `desde ${clock(since)}` : clock(c.doneAt || c.at || lastTurn || now),
@@ -398,13 +413,24 @@ function board(links, key, sessions, ui = {}, now = Date.now()) {
     canTell: Boolean(me) && !editor.show,
     editor,
     cols: COLUMNS.map((col) => {
-      const list = cards.filter((c) => c.state === col.state);
-      return { ...col, count: String(list.length), cards: list, isEmpty: list.length === 0 };
+      const list = cards.filter((c) => c.state === col.state && !c.stale);
+      const stale = cards.filter((c) => c.state === col.state && c.stale);
+      return {
+        ...col,
+        count: String(list.length),
+        cards: list,
+        isEmpty: list.length === 0 && stale.length === 0,
+        stale: !stale.length ? '' : u.showStale ? 'esconder as paradas' : `${stale.length} ${stale.length === 1 ? 'parada' : 'paradas'} há mais de ${hours(u.staleMs)}`,
+        staleAct: 'stale',
+        staleCards: u.showStale ? stale : [],
+      };
     }),
     older: !old.length ? '' : u.showOld ? 'esconder os de antes de hoje' : `ontem e antes · ${old.length}`,
     olderAct: 'older',
   };
 }
+
+const hours = (ms) => (ms % (24 * 3600 * 1000) === 0 ? `${ms / (24 * 3600 * 1000)} ${ms === 24 * 3600 * 1000 ? 'dia' : 'dias'}` : `${Math.round(ms / 3600000)} h`);
 
 const NO_EDITOR = { show: false, title: '', input: '', hint: '', clear: 0, submit: '', paste: '', canPaste: false, images: '', hasImages: false, close: 'collapse' };
 
@@ -459,25 +485,29 @@ function detail(links, key, sessions, ui = {}, now = Date.now()) {
 /** Os gerentes que o painel alterna, com quantas sessões de cada um esperam você. */
 const managerKeys = (links) => links.roots().filter((k) => links.nodes[k].manager || links.children(k).length);
 
-function managers(links, sessions, current) {
+function managers(links, sessions, current, staleMs = 0, now = Date.now()) {
   const live = liveOf(sessions);
-  const waitingAll = everyone(links, sessions, live, UI(), Date.now()).filter((c) => c.state === 'needs_you').length;
+  const waitingAll = everyone(links, sessions, live, { ...UI(), staleMs }, now).filter((c) => c.state === 'needs_you' && !c.stale).length;
   const all = { name: 'todas', color: FREE, act: `switch:${ALL}`, active: current === ALL, waiting: waitingAll ? String(waitingAll) : '' };
   return [all, ...managerKeys(links)
     .map((k) => {
       const waiting = links
         .subtree(k)
         .slice(1)
-        .filter((c) => stateOf(links.nodes[c].card || null, live.get(links.nodes[c].tabId) || null) === 'needs_you').length;
+        .filter((c) => {
+          const card = links.nodes[c].card || null;
+          const s = live.get(links.nodes[c].tabId) || null;
+          return stateOf(card, s, now) === 'needs_you' && !staleOf(card, s, staleMs, now);
+        }).length;
       return { name: bare(links.nodes[k].name), color: hex(colorOf(links.nodes[k].color).hex), act: `switch:${k}`, active: k === current, waiting: waiting ? String(waiting) : '' };
     })];
 }
 
 function panel(links, key, sessions, library, ui, now) {
   const data = board(links, key, sessions, ui, now);
-  data.managers = managers(links, sessions, key);
+  data.managers = managers(links, sessions, key, (ui && ui.staleMs) || 0, now);
   data.hasSwitch = data.managers.length > 1;
   return { title: `painel · ${data.name}`, rfw: { library, root: 'root' }, data };
 }
 
-module.exports = { running, closable, split, flagOf, STALL_MS, agentsOf, commandsOf, behindOf, behind, ALL, panel, managers, managerKeys, board, detail, cardData, liveOf, stateOf, taskOf, STATES, MAX_BULLETS, PROMPT, RESTING, waitOf, repliedOf, plain };
+module.exports = { hours, staleOf, waitSince, running, closable, split, flagOf, STALL_MS, agentsOf, commandsOf, behindOf, behind, ALL, panel, managers, managerKeys, board, detail, cardData, liveOf, stateOf, taskOf, STATES, MAX_BULLETS, PROMPT, RESTING, waitOf, repliedOf, plain };

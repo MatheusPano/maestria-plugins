@@ -50,6 +50,10 @@ widget Top = Padding(
         "": SizedBox(),
         default: Btn(label: "aba do gerente", icon: "terminal", act: data.managerTab, kind: "sec"),
       },
+      switch data.hasMenu {
+        true: Padding(padding: [6.0, 0.0, 0.0, 0.0], child: MenuButton(icon: "more", tooltip: "gerente", menu: data.menu, onMenu: event "act" {})),
+        default: SizedBox(),
+      },
     ],
   ),
 );
@@ -171,18 +175,17 @@ widget Lane = Padding(
               switch args.col.state {
                 "done": switch data.older {
                   "": SizedBox(),
-                  default: Pressable(
-                    radius: 4.0,
-                    hoverColor: data.theme.hover,
-                    padding: [6.0, 4.0, 6.0, 4.0],
-                    onTap: event "act" { a: data.olderAct },
-                    child: Row(
-                      children: [
-                        Glyph(icon: "chevron", size: 12.0, color: data.theme.faint),
-                        SizedBox(width: 4.0),
-                        Text(text: data.older, style: { fontSize: 11.0, color: data.theme.faint }),
-                      ],
-                    ),
+                  default: Fold(text: data.older, act: data.olderAct),
+                },
+                "needs_you": switch args.col.stale {
+                  "": SizedBox(),
+                  default: Column(
+                    crossAxisAlignment: "stretch",
+                    children: [
+                      Fold(text: args.col.stale, act: args.col.staleAct),
+                      ...for c in args.col.staleCards:
+                        Card(c: c),
+                    ],
                   ),
                 },
                 default: SizedBox(),
@@ -191,6 +194,20 @@ widget Lane = Padding(
           ),
         ),
       ),
+    ],
+  ),
+);
+
+widget Fold = Pressable(
+  radius: 4.0,
+  hoverColor: data.theme.hover,
+  padding: [6.0, 4.0, 6.0, 4.0],
+  onTap: event "act" { a: args.act },
+  child: Row(
+    children: [
+      Glyph(icon: "chevron", size: 12.0, color: data.theme.faint),
+      SizedBox(width: 4.0),
+      Text(text: args.text, style: { fontSize: 11.0, color: data.theme.faint }),
     ],
   ),
 );

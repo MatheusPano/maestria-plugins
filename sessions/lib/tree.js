@@ -4,7 +4,8 @@
 const { colorOf, bare, isOpen } = require('./links');
 const history = require('./history');
 const cleanup = require('./cleanup');
-const { stateOf, flagOf, liveOf, waitOf, repliedOf, plain, behindOf, behind } = require('./cards');
+const { hours, stateOf, staleOf, flagOf, liveOf, waitOf, repliedOf, plain, behindOf, behind } = require('./cards');
+const manager = require('./manager');
 
 const STATUS_TONE = {
   working: 'accent',
@@ -17,7 +18,7 @@ const STATUS_TONE = {
   ready: 'green',
 };
 const STATE_TONE = { needs_you: 'red', working: 'accent', done: 'green', stalled: 'yellow', interrupted: 'red' };
-const RANK = { needs_you: 0, working: 1, done: 2 };
+const RANK = { needs_you: 0, working: 1, done: 2, stale: 3 };
 
 function ago(ms, now) {
   const min = Math.max(0, Math.round((now - ms) / 60000));
@@ -51,26 +52,36 @@ function subtitleOf(st, card, session) {
   return (card && card.headline) || (session && session.statusLabel) || '';
 }
 
-function counts(links, key, live) {
-  const n = { needs_you: 0, working: 0, done: 0 };
-  for (const k of links.subtree(key).slice(1)) {
-    const node = links.nodes[k];
-    n[stateOf(node.card, live.get(node.tabId) || null)]++;
-  }
+/** The state a row counts as: a session waiting on you for longer than [staleMs] is "stale". */
+function stateIn(node, live, staleMs, now) {
+  const s = live.get(node.tabId) || null;
+  return staleOf(node.card || null, s, staleMs, now) ? 'stale' : stateOf(node.card || null, s, now);
+}
+
+function counts(links, key, live, staleMs, now) {
+  const n = { needs_you: 0, working: 0, done: 0, stale: 0 };
+  for (const k of links.subtree(key).slice(1)) n[stateIn(links.nodes[k], live, staleMs, now)]++;
   return n;
 }
 
-function managerItem(links, key, live, depth) {
+function managerItem(links, key, live, depth, staleMs, now) {
   const node = links.nodes[key];
   const session = live.get(node.tabId) || null;
   const color = colorOf(node.color);
-  const n = counts(links, key, live);
-  const parts = [n.needs_you && `${n.needs_you} precisa${n.needs_you > 1 ? 'm' : ''} de você`, n.working && `${n.working} rodando`, n.done && `${n.done} pronta${n.done > 1 ? 's' : ''}`].filter(Boolean);
-  const menu = [
-    ...(session ? [] : [{ action: `resume:${key}`, label: 'retomar a conversa', icon: 'play' }]),
-    { action: `panel:${key}`, label: 'abrir painel', icon: 'stack' },
-    ...(depth > 0 ? [{ action: `unlink:${key}`, label: 'tirar da árvore', icon: 'remove' }] : []),
-  ];
+  const n = counts(links, key, live, staleMs, now);
+  const parts = [
+    n.needs_you && `${n.needs_you} precisa${n.needs_you > 1 ? 'm' : ''} de você`,
+    n.working && `${n.working} rodando`,
+    n.done && `${n.done} pronta${n.done > 1 ? 's' : ''}`,
+    n.stale && `${n.stale} parada${n.stale > 1 ? 's' : ''}`,
+  ].filter(Boolean);
+  const menu = depth > 0
+    ? [
+        ...(session ? [] : [{ action: `resume:${key}`, label: 'retomar a conversa', icon: 'play' }]),
+        { action: `panel:${key}`, label: 'abrir painel', icon: 'stack' },
+        { action: `unlink:${key}`, label: 'tirar da árvore', icon: 'remove' },
+      ]
+    : manager.menu(key, { open: Boolean(session), panel: true });
   return {
     title: bare(session ? session.title : node.name) || node.name,
     subtitle: session ? parts.join(' · ') || session.statusLabel || session.status || '' : ['fechada', ...parts].join(' · '),
@@ -133,18 +144,21 @@ function sessionItem(links, key, live, depth, now) {
 function rows(links, sessions, ui = {}, now = Date.now()) {
   const live = liveOf(sessions);
   const unfolded = ui.unfolded || {};
+  const unstaled = ui.unfoldedStale || {};
+  const staleMs = ui.staleMs || 0;
   const out = [];
   const rank = (k) => {
-    const n = links.nodes[k];
     if (links.children(k).length) return -1;
-    return RANK[stateOf(n.card, live.get(n.tabId) || null)];
+    return RANK[stateIn(links.nodes[k], live, staleMs, now)];
   };
   const walk = (key, depth) => {
     const kids = links.children(key);
-    out.push(depth === 0 || kids.length ? managerItem(links, key, live, depth) : sessionItem(links, key, live, depth, now));
+    out.push(depth === 0 || kids.length ? managerItem(links, key, live, depth, staleMs, now) : sessionItem(links, key, live, depth, now));
     const sorted = kids.map((k, i) => ({ k, r: rank(k), i })).sort((a, b) => a.r - b.r || a.i - b.i);
     const done = sorted.filter((x) => x.r === RANK.done);
-    for (const { k, r } of sorted) if (r !== RANK.done || unfolded[key]) walk(k, depth + 1);
+    const stale = sorted.filter((x) => x.r === RANK.stale);
+    for (const { k, r } of sorted) if (r < RANK.done) walk(k, depth + 1);
+    if (unfolded[key]) for (const { k } of done) walk(k, depth + 1);
     if (done.length) {
       out.push({
         title: unfolded[key] ? 'esconder as prontas' : `${done.length} pronta${done.length > 1 ? 's' : ''}`,
@@ -153,6 +167,18 @@ function rows(links, sessions, ui = {}, now = Date.now()) {
         indent: depth + 1,
         expanded: Boolean(unfolded[key]),
         action: `fold:${key}`,
+      });
+    }
+    if (unstaled[key]) for (const { k } of stale) walk(k, depth + 1);
+    if (stale.length) {
+      out.push({
+        title: unstaled[key] ? 'esconder as paradas' : `${stale.length} parada${stale.length > 1 ? 's' : ''} há mais de ${hours(staleMs)}`,
+        subtitle: unstaled[key] ? undefined : 'fora da contagem; "fechar as paradas" no menu do gerente',
+        icon: 'clock',
+        tone: 'yellow',
+        indent: depth + 1,
+        expanded: Boolean(unstaled[key]),
+        action: `foldstale:${key}`,
       });
     }
   };
@@ -180,7 +206,7 @@ function sidebar(links, sessions, ui = {}, now = Date.now()) {
   const live = liveOf(sessions);
   const waiting = Object.values(links.nodes).filter((n) => {
     const s = live.get(n.tabId) || null;
-    return n.parent ? stateOf(n.card || null, s, now) === 'needs_you' : Boolean(s && s.needsYou);
+    return n.parent ? stateIn(n, live, ui.staleMs || 0, now) === 'needs_you' : Boolean(s && s.needsYou);
   }).length;
   const blocks = [
     { type: 'header', title: 'Gerentes', actions: [{ action: 'doctor', icon: 'clean', tooltip: 'diagnóstico' }, { action: 'novo', icon: 'add', tooltip: 'novo gerente' }] },

@@ -322,6 +322,13 @@
         "default": 120,
         "title": "compactar gerente parado acima de (mil tokens)",
         "description": "um gerente parado com o contexto maior que isto recebe /compact (os avisos releem o contexto inteiro a cada vez). 0 desliga."
+      },
+      {
+        "id": "staleAfter",
+        "type": "number",
+        "default": 24,
+        "title": "sessão esperando você vira parada depois de (horas)",
+        "description": "um cartão que espera você há mais que isto sai da contagem vermelha e vai para o grupo \"paradas\", dobrado, na lateral e no painel. 0 desliga."
       }
     ],
     "commands": [
