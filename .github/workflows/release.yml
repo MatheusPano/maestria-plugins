@@ -36,9 +36,9 @@ jobs:
           - plat: linux-arm64
             os: ubuntu-24.04-arm
           - plat: darwin-x64
-            os: macos-14
+            os: macos-latest
           - plat: darwin-arm64
-            os: macos-14
+            os: macos-latest
           - plat: windows-x64
             os: windows-latest
     runs-on: ${{ matrix.os }}
