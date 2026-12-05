@@ -350,6 +350,9 @@ async fn typed_helpers_send_the_protocol_params() {
         host.screen_enter(Some(&id)).await?;
         host.screen_enter(None).await?;
         host.screen_configure(None, true).await?;
+        host.screen_set_folders(Some(&id), Some(&["/r/a".to_owned()]))
+            .await?;
+        host.screen_set_folders(None, None).await?;
         host.tab_move_to_screen("tab1", None, false).await?;
         host.tab_add_to_screen("tab1", Some("maestria.test/2"))
             .await?;
@@ -369,7 +372,11 @@ async fn typed_helpers_send_the_protocol_params() {
         );
         let screens = host.screen_list().await?;
         anyhow::ensure!(
-            screens.len() == 2 && screens[0].id.is_none() && screens[1].scoped,
+            screens.len() == 2
+                && screens[0].id.is_none()
+                && screens[1].scoped
+                && screens[0].folders.is_none()
+                && screens[1].folders == Some(vec!["/r/a".to_owned()]),
             "{screens:?}"
         );
         let sessions = host.sessions_list().await?;
@@ -386,6 +393,7 @@ async fn typed_helpers_send_the_protocol_params() {
     for method in [
         "screen.enter",
         "screen.configure",
+        "screen.folders.set",
         "tab.moveToScreen",
         "tab.addToScreen",
         "tab.removeFromScreen",
@@ -403,7 +411,7 @@ async fn typed_helpers_send_the_protocol_params() {
     fake.respond("screen.list", |_| {
         Ok(json!([
             {"id": null, "title": "Sessões", "owner": null, "current": true, "scoped": false, "tabs": ["tab1"], "focused": "tab1"},
-            {"id": "maestria.test/2", "title": "desktop 2", "owner": "maestria.test", "current": false, "scoped": true, "tabs": [], "focused": null}
+            {"id": "maestria.test/2", "title": "desktop 2", "owner": "maestria.test", "current": false, "scoped": true, "folders": ["/r/a"], "tabs": [], "focused": null}
         ]))
     });
     fake.respond("sessions.list", |_| {
@@ -422,6 +430,11 @@ async fn typed_helpers_send_the_protocol_params() {
         ("screen.enter", json!({"id": "maestria.test/2"})),
         ("screen.enter", json!({"id": null})),
         ("screen.configure", json!({"id": null, "scoped": true})),
+        (
+            "screen.folders.set",
+            json!({"id": "maestria.test/2", "folders": ["/r/a"]}),
+        ),
+        ("screen.folders.set", json!({"id": null, "folders": null})),
         (
             "tab.moveToScreen",
             json!({"tabId": "tab1", "screen": null, "follow": false}),
