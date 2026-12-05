@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use maestria_plugin::{Badge, Session, StripItem};
+use serde_json::Value;
 
 pub const OUTSIDE: u8 = 0;
 pub const FIRST: u8 = 1;
@@ -54,6 +55,18 @@ pub fn desktop_of(screen: Option<&str>) -> Option<u8> {
 
 fn deletable(n: u8) -> bool {
     (FIRST + 1..=LAST).contains(&n)
+}
+
+/// The folders the `foldersN` setting gives desktop `n`; `None` (every folder) when the list is
+/// empty or missing.
+pub fn folders_of(settings: &Value, n: u8) -> Option<Vec<String>> {
+    let list: Vec<String> = settings
+        .get(format!("folders{n}"))?
+        .as_array()?
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    (!list.is_empty()).then_some(list)
 }
 
 pub fn plan_goto(cur: u8, target: u8, existing: &[u8]) -> Vec<Op> {
@@ -187,6 +200,28 @@ pub fn occupied(sessions: &[Session]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_come_from_the_setting_of_each_desktop_and_empty_means_all() {
+        let settings = serde_json::json!({
+            "folders1": ["/r/gerentes"],
+            "folders2": ["/r/lms", "/r/triinco"],
+            "folders3": [],
+            "folders4": "nada",
+        });
+        assert_eq!(
+            folders_of(&settings, 1),
+            Some(vec!["/r/gerentes".to_owned()])
+        );
+        assert_eq!(
+            folders_of(&settings, 2),
+            Some(vec!["/r/lms".to_owned(), "/r/triinco".to_owned()])
+        );
+        assert_eq!(folders_of(&settings, 3), None);
+        assert_eq!(folders_of(&settings, 4), None);
+        assert_eq!(folders_of(&settings, 5), None);
+        assert_eq!(folders_of(&Value::Null, 1), None);
+    }
 
     #[test]
     fn goto_creates_and_enters() {

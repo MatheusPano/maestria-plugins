@@ -15,12 +15,15 @@ use state::{Desktops, FIRST, LAST, OUTSIDE, Op, desktop_of, screen_id};
 const COALESCE: Duration = Duration::from_millis(100);
 const TOO_OLD: &str = "precisa da Maestria 3.10 ou mais nova";
 const TOO_OLD_REPLICATE: &str = "precisa da Maestria 3.10.0 ou mais nova";
+const SCREEN_FOLDERS: &str = "screenFolders";
+const TOO_OLD_FOLDERS: &str = "as pastas por desktop precisam de uma Maestria mais nova; por enquanto todas aparecem em todo desktop";
 
 #[derive(Default)]
 struct Inner {
     desktops: Desktops,
     strip: Option<Value>,
     blocks: Option<Value>,
+    settings: Value,
 }
 
 #[derive(Default)]
@@ -80,12 +83,38 @@ fn observe(inner: &mut Inner, screens: &[ScreenInfo]) -> u8 {
     }
 }
 
+async fn place_folders(host: &Host, settings: &Value, n: u8) -> Result<()> {
+    if host.capability(SCREEN_FOLDERS) == 0 {
+        return Ok(());
+    }
+    let folders = state::folders_of(settings, n);
+    host.screen_set_folders(screen_id(n).as_deref(), folders.as_deref())
+        .await?;
+    Ok(())
+}
+
+async fn place_all_folders(host: &Host, settings: &Value) -> Result<()> {
+    if host.capability(SCREEN_FOLDERS) == 0 {
+        if (FIRST..=LAST).any(|n| state::folders_of(settings, n).is_some()) {
+            host.log(TOO_OLD_FOLDERS);
+        }
+        return Ok(());
+    }
+    for screen in host.screen_list().await? {
+        if let Some(n) = desktop_of(screen.id.as_deref()) {
+            place_folders(host, settings, n).await?;
+        }
+    }
+    Ok(())
+}
+
 async fn run(host: &Host, inner: &mut Inner, ops: Vec<Op>) -> Result<()> {
     for op in ops {
         match op {
             Op::Create(n) => {
                 host.screen_create(&n.to_string(), Some(&format!("desktop {n}")), true)
                     .await?;
+                place_folders(host, &inner.settings, n).await?;
             }
             Op::Enter(n) => {
                 host.screen_enter(screen_id(n).as_deref()).await?;
@@ -199,6 +228,13 @@ fn desktop_arg(ctx: &CommandCtx) -> Result<u8> {
 
 async fn start(host: &Host, shared: &Shared) -> Result<()> {
     host.screen_configure(None, true).await?;
+    let settings = match host.settings_get().await {
+        Ok(settings) => settings,
+        Err(e) => {
+            host.log(format!("desktops: configurações: {e}"));
+            Value::Null
+        }
+    };
     for screen in host.screen_list().await? {
         if let Some(n) = desktop_of(screen.id.as_deref()).filter(|n| *n != FIRST) {
             if let Err(e) = host
@@ -210,6 +246,10 @@ async fn start(host: &Host, shared: &Shared) -> Result<()> {
         }
     }
     let mut inner = shared.inner.lock().await;
+    if let Err(e) = place_all_folders(host, &settings).await {
+        host.log(format!("desktops: pastas: {e}"));
+    }
+    inner.settings = settings;
     sync(host, &mut inner).await
 }
 
@@ -232,6 +272,21 @@ pub fn build() -> PluginBuilder {
             if let Err(e) = start(&host, &shared).await {
                 host.log(format!("desktops: {e}"));
             }
+        }
+    });
+
+    let s = shared.clone();
+    builder = builder.on_settings_changed(move |host, settings| {
+        let s = s.clone();
+        async move {
+            if !s.active.load(Ordering::SeqCst) {
+                return;
+            }
+            let mut inner = s.inner.lock().await;
+            if let Err(e) = place_all_folders(&host, &settings).await {
+                host.log(format!("desktops: pastas: {e}"));
+            }
+            inner.settings = settings;
         }
     });
 

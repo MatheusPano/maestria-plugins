@@ -456,6 +456,17 @@ impl Host {
             .await
     }
 
+    /// The folders (`root`s) the sidebar lists while that screen is current; `None` lists
+    /// every folder. Needs the `screenFolders` capability.
+    pub async fn screen_set_folders(
+        &self,
+        id: Option<&str>,
+        folders: Option<&[String]>,
+    ) -> Result<(), HostError> {
+        self.unit("screen.folders.set", json!({"id": id, "folders": folders}))
+            .await
+    }
+
     pub async fn screen_list(&self) -> Result<Vec<ScreenInfo>, HostError> {
         self.call("screen.list", json!({})).await
     }

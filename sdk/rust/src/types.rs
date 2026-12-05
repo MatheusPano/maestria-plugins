@@ -271,6 +271,7 @@ pub struct ScreenInfo {
     pub owner: Option<String>,
     pub current: bool,
     pub scoped: bool,
+    pub folders: Option<Vec<String>>,
     pub tabs: Vec<String>,
     pub focused: Option<String>,
 }

@@ -6,6 +6,7 @@ const SCREENS: &[(&str, i64)] = &[("screens", 1)];
 fn acknowledge(fake: &FakeHost) {
     for method in [
         "screen.configure",
+        "screen.folders.set",
         "screen.enter",
         "screen.delete",
         "sidebar.strip.set",
@@ -26,6 +27,7 @@ fn host() -> FakeHost {
         Ok(json!([{"id": null, "title": "sessões", "current": true, "scoped": true, "tabs": []}]))
     });
     fake.respond("sessions.list", |_| Ok(json!([])));
+    fake.respond("settings.get", |_| Ok(json!({})));
     fake.respond("sessions.focused", |_| {
         Ok(json!({"id": "tab9", "kind": "claude"}))
     });
@@ -380,4 +382,114 @@ async fn startup_keeps_recreating_screens_after_a_failure() {
         .collect();
     assert_eq!(created, vec![json!("3"), json!("5")]);
     assert!(fake.logs().iter().any(|l| l.contains("falhou")));
+}
+
+const FOLDERS: &[(&str, i64)] = &[("screens", 1), ("screenFolders", 1)];
+
+fn folder_calls(fake: &FakeHost) -> Vec<Value> {
+    fake.requests()
+        .into_iter()
+        .filter(|(m, _)| m == "screen.folders.set")
+        .map(|(_, p)| p)
+        .collect()
+}
+
+async fn settled(fake: &FakeHost) {
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    fake.wait_for("sidebar.strip.set").await;
+}
+
+#[tokio::test]
+async fn startup_gives_each_desktop_its_folders_and_the_rest_every_folder() {
+    let fake = host();
+    fake.respond("settings.get", |_| {
+        Ok(json!({"folders1": ["/r/gerentes"], "folders2": [], "folders4": ["/r/atrium", "/r/atlas"]}))
+    });
+    fake.respond("screen.list", |_| {
+        Ok(json!([
+            {"id": null, "title": "sessões", "current": true},
+            {"id": "maestria.desktops/2", "title": "desktop 2", "current": false},
+            {"id": "maestria.desktops/4", "title": "desktop 4", "current": false},
+            {"id": "outro.plugin/x", "title": "x", "current": false}
+        ]))
+    });
+    fake.initialize(FOLDERS).await.unwrap();
+    settled(&fake).await;
+    assert_eq!(
+        folder_calls(&fake),
+        vec![
+            json!({"id": null, "folders": ["/r/gerentes"]}),
+            json!({"id": "maestria.desktops/2", "folders": null}),
+            json!({"id": "maestria.desktops/4", "folders": ["/r/atrium", "/r/atlas"]}),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_new_desktop_gets_its_folders_before_you_enter_it() {
+    let fake = host();
+    fake.respond("settings.get", |_| {
+        Ok(json!({"folders3": ["/r/lms", "/r/triinco"]}))
+    });
+    fake.initialize(FOLDERS).await.unwrap();
+    settled(&fake).await;
+    fake.invoke_command("goto", Some(json!({"n": 3})))
+        .await
+        .unwrap();
+    let order: Vec<(String, Value)> = fake
+        .requests()
+        .into_iter()
+        .filter(|(m, p)| m == "screen.enter" || (m == "screen.folders.set" && !p["id"].is_null()))
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            (
+                "screen.folders.set".to_owned(),
+                json!({"id": "maestria.desktops/3", "folders": ["/r/lms", "/r/triinco"]})
+            ),
+            (
+                "screen.enter".to_owned(),
+                json!({"id": "maestria.desktops/3"})
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn changing_the_settings_reapplies_the_folders() {
+    let fake = host();
+    fake.respond("settings.get", |_| Ok(json!({"folders1": ["/r/gerentes"]})));
+    fake.initialize(FOLDERS).await.unwrap();
+    settled(&fake).await;
+    fake.settings_changed(json!({"folders1": [], "folders2": ["/r/lms"]}))
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(
+        folder_calls(&fake),
+        vec![
+            json!({"id": null, "folders": ["/r/gerentes"]}),
+            json!({"id": null, "folders": null}),
+        ]
+    );
+    fake.invoke_command("goto", Some(json!({"n": 2})))
+        .await
+        .unwrap();
+    assert_eq!(
+        folder_calls(&fake).last(),
+        Some(&json!({"id": "maestria.desktops/2", "folders": ["/r/lms"]}))
+    );
+}
+
+#[tokio::test]
+async fn an_older_maestria_keeps_every_folder_and_says_why() {
+    let fake = host();
+    fake.respond("settings.get", |_| Ok(json!({"folders1": ["/r/gerentes"]})));
+    fake.initialize(SCREENS).await.unwrap();
+    settled(&fake).await;
+    fake.invoke_command("goto", Some(json!({"n": 2})))
+        .await
+        .unwrap();
+    assert!(folder_calls(&fake).is_empty());
+    assert!(fake.logs().iter().any(|l| l.contains("pastas por desktop")));
 }
