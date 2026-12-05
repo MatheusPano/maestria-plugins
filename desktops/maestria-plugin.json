@@ -1,8 +1,8 @@
 {
   "id": "maestria.desktops",
   "name": "Desktops",
-  "version": "1.0.0",
-  "description": "Desktops como os do Hyprland: o 1 é a tela de sessões de sempre e do 2 ao 9 são telas livres que só existem enquanto têm abas (ou você está nelas). Ctrl+Alt+N vai para o desktop N, Ctrl+Alt+Shift+N manda a aba em foco para ele sem seguir, Ctrl+Alt+Super+N replica a aba nele (ela fica nos dois), Ctrl+Alt+PgDn/PgUp passa para o próximo ou anterior e Ctrl+Alt+` volta ao anterior. A lateral de sessões mostra só as abas do desktop atual, com um seletor no topo que avisa onde há um claude esperando você.",
+  "version": "1.1.0",
+  "description": "Desktops como os do Hyprland: o 1 é a tela de sessões de sempre e do 2 ao 9 são telas livres que só existem enquanto têm abas (ou você está nelas). Ctrl+Alt+N vai para o desktop N, Ctrl+Alt+Shift+N manda a aba em foco para ele sem seguir, Ctrl+Alt+Super+N replica a aba nele (ela fica nos dois), Ctrl+Alt+PgDn/PgUp passa para o próximo ou anterior e Ctrl+Alt+` volta ao anterior. A lateral de sessões mostra só as abas do desktop atual, com um seletor no topo que avisa onde há um claude esperando você. Nas configurações dá para escolher as pastas que a lateral mostra em cada desktop (vazio = todas).",
   "icon": "icons/desktops.svg",
   "maestria": "3.10.0",
   "main": {
@@ -257,6 +257,80 @@
       {
         "command": "last",
         "key": "ctrl+alt+`"
+      }
+    ],
+    "settings": [
+      {
+        "id": "folders1",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 1",
+        "description": "as pastas que a lateral mostra no desktop 1 (a tela de sessões). Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      },
+      {
+        "id": "folders2",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 2",
+        "description": "as pastas que a lateral mostra no desktop 2. Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      },
+      {
+        "id": "folders3",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 3",
+        "description": "as pastas que a lateral mostra no desktop 3. Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      },
+      {
+        "id": "folders4",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 4",
+        "description": "as pastas que a lateral mostra no desktop 4. Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      },
+      {
+        "id": "folders5",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 5",
+        "description": "as pastas que a lateral mostra no desktop 5. Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      },
+      {
+        "id": "folders6",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 6",
+        "description": "as pastas que a lateral mostra no desktop 6. Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      },
+      {
+        "id": "folders7",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 7",
+        "description": "as pastas que a lateral mostra no desktop 7. Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      },
+      {
+        "id": "folders8",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 8",
+        "description": "as pastas que a lateral mostra no desktop 8. Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      },
+      {
+        "id": "folders9",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 9",
+        "description": "as pastas que a lateral mostra no desktop 9. Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
       }
     ]
   }
