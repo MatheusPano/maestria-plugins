@@ -16,6 +16,7 @@ const COALESCE: Duration = Duration::from_millis(100);
 const TOO_OLD: &str = "precisa da Maestria 3.10 ou mais nova";
 const TOO_OLD_REPLICATE: &str = "precisa da Maestria 3.10.0 ou mais nova";
 const SCREEN_FOLDERS: &str = "screenFolders";
+const STRIP_DIM: &str = "strip";
 const TOO_OLD_FOLDERS: &str = "as pastas por desktop precisam de uma Maestria mais nova; por enquanto todas aparecem em todo desktop";
 
 #[derive(Default)]
@@ -148,7 +149,8 @@ async fn sync(host: &Host, inner: &mut Inner) -> Result<()> {
             }
         }
     }
-    let strip = state::strip(&occupied, snap.cur, &state::badges(&snap.sessions));
+    let every = state::every_desktop(&inner.settings) && host.capability(STRIP_DIM) >= 2;
+    let strip = state::strip(&occupied, snap.cur, &state::badges(&snap.sessions), every);
     let strip_json = serde_json::to_value(&strip)?;
     if inner.strip.as_ref() != Some(&strip_json) {
         host.strip_set(strip).await?;
@@ -287,6 +289,9 @@ pub fn build() -> PluginBuilder {
                 host.log(format!("desktops: pastas: {e}"));
             }
             inner.settings = settings;
+            if let Err(e) = sync(&host, &mut inner).await {
+                host.log(format!("desktops: {e}"));
+            }
         }
     });
 

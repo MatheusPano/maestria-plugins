@@ -363,6 +363,7 @@ async fn typed_helpers_send_the_protocol_params() {
             active: true,
             badge: Some(Badge::Waiting),
             tooltip: None,
+            dim: false,
         }])
         .await?;
         let term = host.terminal_read(Some("tab1"), 50).await?;
