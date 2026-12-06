@@ -152,8 +152,19 @@ pub fn neighbour(existing: &[u8], cur: u8, forward: bool) -> u8 {
     }
 }
 
-pub fn strip(existing: &[u8], current: u8, status: &HashMap<u8, Badge>) -> Vec<StripItem> {
-    shown(existing, current)
+pub fn strip(
+    existing: &[u8],
+    current: u8,
+    status: &HashMap<u8, Badge>,
+    every: bool,
+) -> Vec<StripItem> {
+    let shown = shown(existing, current);
+    let slots: Vec<u8> = if every {
+        (FIRST..=LAST).collect()
+    } else {
+        shown.clone()
+    };
+    slots
         .into_iter()
         .map(|n| StripItem {
             id: n.to_string(),
@@ -161,8 +172,16 @@ pub fn strip(existing: &[u8], current: u8, status: &HashMap<u8, Badge>) -> Vec<S
             active: n == current,
             badge: status.get(&n).copied(),
             tooltip: None,
+            dim: !shown.contains(&n),
         })
         .collect()
+}
+
+pub fn every_desktop(settings: &Value) -> bool {
+    settings
+        .get("allDesktops")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
 pub fn badge_of(session: &Session) -> Option<Badge> {
@@ -353,7 +372,7 @@ mod tests {
     #[test]
     fn strip_marks_active_and_waiting() {
         let status = HashMap::from([(3, Badge::Waiting), (1, Badge::Working)]);
-        let items = strip(&[1, 3], 3, &status);
+        let items = strip(&[1, 3], 3, &status, false);
         let seen: Vec<_> = items
             .iter()
             .map(|i| (i.label.as_str(), i.active, i.badge))
@@ -370,11 +389,32 @@ mod tests {
 
     #[test]
     fn strip_includes_an_empty_current_desktop() {
-        let items = strip(&[1], 2, &HashMap::new());
+        let items = strip(&[1], 2, &HashMap::new(), false);
         assert_eq!(
             items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
             ["1", "2"]
         );
+        assert!(items.iter().all(|i| !i.dim));
+    }
+
+    #[test]
+    fn strip_with_every_desktop_lists_all_nine_and_dims_the_empty_ones() {
+        let items = strip(&[1, 4], 2, &HashMap::new(), true);
+        assert_eq!(items.len(), 9);
+        let lit: Vec<&str> = items
+            .iter()
+            .filter(|i| !i.dim)
+            .map(|i| i.label.as_str())
+            .collect();
+        assert_eq!(lit, ["1", "2", "4"]);
+        assert!(items[1].active);
+    }
+
+    #[test]
+    fn every_desktop_is_off_unless_the_setting_says_so() {
+        assert!(!every_desktop(&Value::Null));
+        assert!(!every_desktop(&serde_json::json!({"allDesktops": false})));
+        assert!(every_desktop(&serde_json::json!({"allDesktops": true})));
     }
 
     #[test]

@@ -1,8 +1,8 @@
 {
   "id": "maestria.desktops",
   "name": "Desktops",
-  "version": "1.1.0",
-  "description": "Desktops como os do Hyprland: o 1 é a tela de sessões de sempre e do 2 ao 9 são telas livres que só existem enquanto têm abas (ou você está nelas). Ctrl+Alt+N vai para o desktop N, Ctrl+Alt+Shift+N manda a aba em foco para ele sem seguir, Ctrl+Alt+Super+N replica a aba nele (ela fica nos dois), Ctrl+Alt+PgDn/PgUp passa para o próximo ou anterior e Ctrl+Alt+` volta ao anterior. A lateral de sessões mostra só as abas do desktop atual, com um seletor no topo que avisa onde há um claude esperando você. Nas configurações dá para escolher as pastas que a lateral mostra em cada desktop (vazio = todas).",
+  "version": "1.2.0",
+  "description": "Desktops como os do Hyprland: o 1 é a tela de sessões de sempre e do 2 ao 9 são telas livres que só existem enquanto têm abas (ou você está nelas). Ctrl+Alt+N vai para o desktop N, Ctrl+Alt+Shift+N manda a aba em foco para ele sem seguir, Ctrl+Alt+Super+N replica a aba nele (ela fica nos dois), Ctrl+Alt+PgDn/PgUp passa para o próximo ou anterior e Ctrl+Alt+` volta ao anterior. A lateral de sessões mostra só as abas do desktop atual, com um seletor no topo que avisa onde há um claude esperando você (com a opção de mostrar os 9, os vazios apagados). Nas configurações dá para escolher as pastas que a lateral mostra em cada desktop (vazio = todas).",
   "icon": "icons/desktops.svg",
   "maestria": "3.10.0",
   "main": {
@@ -260,6 +260,14 @@
       }
     ],
     "settings": [
+      {
+        "id": "allDesktops",
+        "type": "boolean",
+        "default": false,
+        "group": "faixa",
+        "title": "mostrar os 9 desktops na faixa",
+        "description": "a faixa no topo da lateral mostra do 1 ao 9 sempre, com os desktops vazios apagados (dá para clicar neles do mesmo jeito). Desligado, ela só mostra os que têm abas e o atual."
+      },
       {
         "id": "folders1",
         "type": "folders",
