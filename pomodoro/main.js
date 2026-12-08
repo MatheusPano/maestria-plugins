@@ -21,7 +21,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const mx = require('./maestria');
-const { normalizeSite, shouldBlock, createBlocker } = require('./block');
+const { normalizeSite, parseSites, shouldBlock, createBlocker } = require('./block');
 
 const FLOAT = 'timer';
 const SIZE = { width: 228, height: 58 };
@@ -127,7 +127,6 @@ const DEFAULTS = {
   overlay: true,
   confetti: true,
 };
-const BLOCK_DEFAULTS = { on: false, sites: [] };
 
 const env = {
   dataDir: process.env.MAESTRIA_PLUGIN_DATA || '',
@@ -142,9 +141,7 @@ const env = {
   building: null, // a compilação em andamento
   editing: 'focus', // a fase cuja animação a aba está mostrando pra editar
   ready: false, // o initialize já voltou: antes dele a janela não conversa
-  textInput: false, // a Maestria tem o `TextInput`
-  siteError: '', // o recado do site que não entrou na lista
-  siteClear: 0, // muda pra esvaziar o campo do site
+  form: false, // a Maestria tem o modal (`window.form`)
   installing: false, // a janela da senha está aberta
 };
 
@@ -550,41 +547,69 @@ function animData() {
 }
 
 // --- o bloqueio de sites ---------------------------------------------------------
+//
+// Sem interruptor: com algum site na lista, o foco bloqueia; lista vazia, nada.
+// A lista se edita num modal (`window.form`), separada por vírgula.
 
-function blockCfg() {
+function blockSites() {
   const b = s.config.block || {};
-  return {
-    on: typeof b.on === 'boolean' ? b.on : BLOCK_DEFAULTS.on,
-    sites: Array.isArray(b.sites) ? b.sites.filter((d) => normalizeSite(d) === d) : [],
-  };
+  return Array.isArray(b.sites) ? b.sites.filter((d) => normalizeSite(d) === d) : [];
 }
 
-/** Bloqueando agora: aí não dá pra desligar nem tirar site, só pôr. */
+/** Bloqueando agora: aí dá pra pôr site, não pra tirar. */
 function blocking() {
-  return shouldBlock(s, blockCfg());
+  return shouldBlock(s, blockSites());
 }
 
 function applyBlock() {
-  const b = blockCfg();
   // Depois de cada tentativa, a aba mostra o estado novo (bloqueado, erro).
-  blocker.sync(blocking() ? b.sites : []).then(() => renderSide());
+  blocker.sync(blocking() ? blockSites() : []).then(() => renderSide());
 }
 
-function setBlock(patch) {
-  setConfig({ block: { ...blockCfg(), ...patch } });
-}
-
-function addSite(text) {
-  const d = normalizeSite(text);
-  if (!d) {
-    env.siteError = `"${String(text || '').trim()}" não é um endereço de site`;
-    return renderSide();
+/** O modal da lista. Volta com o recado enquanto houver o que não é site, ou
+ * site tirado no meio do foco. */
+async function editSites() {
+  if (!env.form) {
+    await mx.request('window.showBanner', { text: 'Esta Maestria não tem o modal (window.form)' }).catch(() => {});
+    return;
   }
-  env.siteError = '';
-  env.siteClear += 1;
-  const b = blockCfg();
-  if (!b.sites.includes(d)) setBlock({ sites: [...b.sites, d] });
-  else renderSide();
+  let value = blockSites().join(', ');
+  let error = '';
+  for (;;) {
+    const locked = blocking();
+    const r = await mx
+      .request('window.form', {
+        title: 'Sites bloqueados no foco',
+        fields: [
+          {
+            id: 'sites',
+            label: locked ? 'Sites, separados por vírgula (no foco, só dá pra adicionar)' : 'Sites, separados por vírgula',
+            placeholder: 'youtube.com, instagram.com',
+            value,
+          },
+        ],
+        buttons: [{ action: 'salvar', label: 'Salvar', style: 'primary' }],
+        error,
+      })
+      .catch((e) => {
+        mx.log('modal dos sites:', e.message);
+        return null;
+      });
+    if (!r || r.action !== 'salvar') return;
+    value = (r.values && r.values.sites) || '';
+    const { sites, bad } = parseSites(value);
+    if (bad.length) {
+      error = `${bad.length === 1 ? 'Não é site' : 'Não são sites'}: ${bad.join(', ')}`;
+      continue;
+    }
+    const removed = blocking() ? blockSites().filter((d) => !sites.includes(d)) : [];
+    if (removed.length) {
+      error = `No meio do foco não dá pra tirar: ${removed.join(', ')}`;
+      continue;
+    }
+    setConfig({ block: { sites } });
+    return;
+  }
 }
 
 async function installBlock() {
@@ -598,27 +623,24 @@ async function installBlock() {
   renderSide();
 }
 
-/** A seção "Bloquear sites" da aba. */
+/** A seção "Bloquear sites" da aba: a linha que abre o modal e a instalação. */
 function blockData() {
-  const b = blockCfg();
+  const sites = blockSites();
   const st = blocker.state;
   const locked = blocking();
-  let hint;
-  if (!st.supported) hint = 'Só no Linux, por enquanto';
-  else if (!st.installed && b.on) hint = 'Precisa instalar o bloqueio no sistema (pede a senha uma vez)';
-  else if (st.error && b.on) hint = `Não bloqueou: ${st.error}`;
-  else if (locked) hint = `Bloqueando ${b.sites.length === 1 ? '1 site' : `${b.sites.length} sites`} até o foco acabar`;
-  else if (b.on && !b.sites.length) hint = 'Adicione os sites abaixo';
+  let hint = '';
+  if (!sites.length) hint = '';
+  else if (!st.supported) hint = 'Só no Linux, por enquanto';
+  else if (!st.installed) hint = 'Precisa instalar o bloqueio no sistema (pede a senha uma vez)';
+  else if (st.error) hint = `Não bloqueou: ${st.error}`;
+  else if (locked) hint = 'Bloqueados até o foco acabar';
   else hint = 'Nenhum navegador abre esses sites durante o foco';
   return {
-    toggles: [{ id: 'block', label: 'Bloquear sites no foco', hint: [hint], on: b.on }],
-    install: st.supported && !st.installed && b.on,
+    label: sites.length ? sites.join(', ') : 'Nenhum site. Clique para escolher',
+    empty: sites.length === 0,
+    hint: hint ? [hint] : [],
+    install: st.supported && !st.installed && sites.length > 0,
     installLabel: env.installing ? 'Esperando a senha…' : 'Instalar o bloqueio no sistema',
-    input: env.textInput && st.supported,
-    clear: env.siteClear,
-    error: env.siteError ? [env.siteError] : [],
-    locked,
-    sites: b.sites.map((d) => ({ id: d, label: d })),
   };
 }
 
@@ -696,9 +718,7 @@ async function setVisible(on) {
   render();
 }
 
-async function act(a, id, text) {
-  // O recado do site recusado some na próxima coisa que você fizer.
-  if (a !== 'site') env.siteError = '';
+async function act(a, id) {
   if (a === 'alternar') toggle();
   else if (a === 'pular') advance({ finished: false });
   else if (a === 'zerar') reset();
@@ -726,18 +746,12 @@ async function act(a, id, text) {
         text: OVERLAY_NEEDS[process.platform] || 'A animação só existe no macOS e no Linux',
       });
     }
-  } else if (a === 'site') {
-    addSite(text);
-  } else if (a === 'tirar-site') {
-    if (!blocking()) setBlock({ sites: blockCfg().sites.filter((d) => d !== id) });
+  } else if (a === 'sites') {
+    await editSites();
   } else if (a === 'instalar-bloqueio') {
     await installBlock();
   } else if (a === 'toggle') {
     if (id === 'visible') await setVisible(!s.visible);
-    else if (id === 'block') {
-      // No meio do foco o bloqueio não desliga: só depois que ele acabar.
-      if (!blocking()) setBlock({ on: !blockCfg().on });
-    }
     else if (typeof DEFAULTS[id] === 'boolean') setConfig({ [id]: !cfg(id) });
   }
 }
@@ -780,7 +794,7 @@ function save() {
 
 mx.onRequest('initialize', (p) => {
   env.floats = p.floats >= 1;
-  env.textInput = p.textInput >= 1;
+  env.form = p.form >= 1;
   if (p.dataDir) env.dataDir = p.dataDir;
   load();
   // Prepara a animação já, em segundo plano (compila no macOS, confere o GTK no
@@ -829,7 +843,7 @@ mx.onNotification('view.action', async ({ viewId, action, values }) => {
   if (viewId !== FLOAT && viewId !== 'sidebar') return;
   const v = values || {};
   // Do menu a escolha vem em `action`; dos botões, em `a`.
-  await act(v.action || v.a || action, v.id, v.text);
+  await act(v.action || v.a || action, v.id);
 });
 
 mx.onNotification('shutdown', () => {
