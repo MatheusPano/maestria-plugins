@@ -3,7 +3,7 @@
 //
 // Os dados chegam em `data` (`phase`, `running`, `clock`, `label`, `progress`,
 // `color`, `today`, `dots`, `phases`, `presets`, `steppers`, `toggles`, `panel`,
-// `anim`) e as cores do
+// `anim`, `block`) e as cores do
 // tema em `data.theme`. Todo clique vira `event "act"` com a ação em `a` (e o
 // `id` do que foi clicado, quando é uma linha de uma lista).
 
@@ -16,13 +16,15 @@ widget root = ListView(
   children: [
     Segmented(items: data.phases, action: "fase"),
     SizedBox(height: 18.0),
-    Center(child: Dial()),
+    // Uma Row e não um Center: dentro da ListView o Center encolhe pro tamanho
+    // do relógio e ele fica encostado à esquerda.
+    Row(mainAxisAlignment: "center", children: [Dial()]),
     SizedBox(height: 14.0),
     Controls(),
     SizedBox(height: 14.0),
     Today(),
     SizedBox(height: 22.0),
-    Ruler(text: "tempos"),
+    Ruler(text: "Tempos"),
     SizedBox(height: 8.0),
     Row(
       children: [
@@ -34,16 +36,20 @@ widget root = ListView(
     ...for row in data.steppers:
       Stepper(row: row),
     SizedBox(height: 18.0),
-    Ruler(text: "ao acabar a fase"),
+    Ruler(text: "Bloquear sites"),
+    SizedBox(height: 4.0),
+    BlockSection(),
+    SizedBox(height: 18.0),
+    Ruler(text: "Ao acabar a fase"),
     SizedBox(height: 4.0),
     ...for t in data.toggles:
       Toggle(t: t),
     SizedBox(height: 18.0),
-    Ruler(text: "animação"),
+    Ruler(text: "Animação"),
     SizedBox(height: 8.0),
     Segmented(items: data.anim.phases, action: "cena"),
     SizedBox(height: 12.0),
-    Caption(text: "ícone"),
+    Caption(text: "Ícone"),
     SizedBox(height: 6.0),
     Wrap(
       spacing: 6.0,
@@ -54,7 +60,7 @@ widget root = ListView(
       ],
     ),
     SizedBox(height: 12.0),
-    Caption(text: "cor"),
+    Caption(text: "Cor"),
     SizedBox(height: 6.0),
     Wrap(
       spacing: 5.0,
@@ -84,7 +90,7 @@ widget root = ListView(
       ),
     ),
     SizedBox(height: 18.0),
-    Ruler(text: "painel"),
+    Ruler(text: "Painel"),
     SizedBox(height: 4.0),
     ...for t in data.panel:
       Toggle(t: t),
@@ -165,7 +171,7 @@ widget Dial = SizedBox(
 widget Controls = Row(
   mainAxisAlignment: "center",
   children: [
-    IconButton(icon: "restart", tooltip: "zerar o ciclo", size: 17.0, extent: 34.0, onPressed: event "act" { a: "zerar" }),
+    IconButton(icon: "restart", tooltip: "Zerar o ciclo", size: 17.0, extent: 34.0, onPressed: event "act" { a: "zerar" }),
     SizedBox(width: 14.0),
     Pressable(
       radius: 22.0,
@@ -181,7 +187,7 @@ widget Controls = Row(
       ),
     ),
     SizedBox(width: 14.0),
-    IconButton(icon: "step-over", tooltip: "pular pra próxima fase", size: 17.0, extent: 34.0, onPressed: event "act" { a: "pular" }),
+    IconButton(icon: "step-over", tooltip: "Pular pra próxima fase", size: 17.0, extent: 34.0, onPressed: event "act" { a: "pular" }),
   ],
 );
 
@@ -247,14 +253,14 @@ widget Stepper = SizedBox(
   child: Row(
     children: [
       Expanded(child: Text(text: args.row.label, maxLines: 1, overflow: "ellipsis", style: { fontSize: 12.5, color: data.theme.dim })),
-      IconButton(icon: "remove", tooltip: "menos", disabled: args.row.atMin, onPressed: event "act" { a: "menos", id: args.row.id }),
+      IconButton(icon: "remove", tooltip: "Menos", disabled: args.row.atMin, onPressed: event "act" { a: "menos", id: args.row.id }),
       SizedBox(
         width: 62.0,
         child: Center(
           child: Text(text: args.row.value, style: { fontFamily: data.theme.mono, fontSize: 12.0, color: data.theme.fg }),
         ),
       ),
-      IconButton(icon: "add", tooltip: "mais", disabled: args.row.atMax, onPressed: event "act" { a: "mais", id: args.row.id }),
+      IconButton(icon: "add", tooltip: "Mais", disabled: args.row.atMax, onPressed: event "act" { a: "mais", id: args.row.id }),
     ],
   ),
 );
@@ -304,6 +310,78 @@ widget Toggle = Pressable(
         ),
       ],
     ),
+  ),
+);
+
+// --- o bloqueio de sites -----------------------------------------------------------
+
+// O interruptor, a instalação (uma vez, pede a senha), o campo pra pôr um site e
+// a lista. No meio do foco a lista trava: dá pra pôr site, não pra tirar.
+widget BlockSection = Column(
+  crossAxisAlignment: "stretch",
+  children: [
+    ...for t in data.block.toggles:
+      Toggle(t: t),
+    switch data.block.install {
+      true: Padding(
+        padding: [0.0, 4.0, 0.0, 6.0],
+        child: Pressable(
+          radius: 6.0,
+          color: data.theme.active,
+          hoverColor: data.theme.hover,
+          onTap: event "act" { a: "instalar-bloqueio" },
+          child: Padding(
+            padding: [10.0, 8.0, 10.0, 8.0],
+            child: Row(
+              children: [
+                Glyph(icon: "shield", size: 14.0, color: data.theme.fg),
+                SizedBox(width: 8.0),
+                Text(text: data.block.installLabel, style: { fontSize: 12.5, color: data.theme.fg }),
+              ],
+            ),
+          ),
+        ),
+      ),
+      default: SizedBox(),
+    },
+    switch data.block.input {
+      true: Padding(
+        padding: [0.0, 6.0, 0.0, 4.0],
+        child: TextInput(
+          id: "pomodoro.site",
+          placeholder: "Adicionar site (ex.: youtube.com)",
+          fontSize: 12.5,
+          clear: data.block.clear,
+          onSubmit: event "act" { a: "site" },
+        ),
+      ),
+      default: SizedBox(),
+    },
+    ...for e in data.block.error:
+      Padding(
+        padding: [2.0, 2.0, 2.0, 4.0],
+        child: Text(text: e, style: { fontSize: 11.0, color: data.theme.red }),
+      ),
+    ...for site in data.block.sites:
+      SiteRow(site: site),
+  ],
+);
+
+widget SiteRow = SizedBox(
+  height: 30.0,
+  child: Row(
+    children: [
+      SizedBox(width: 2.0),
+      Expanded(
+        child: Text(text: args.site.label, maxLines: 1, overflow: "ellipsis", style: { fontSize: 12.5, color: data.theme.dim }),
+      ),
+      IconButton(
+        icon: "close",
+        tooltip: switch data.block.locked { true: "Só dá pra tirar depois do foco", default: "Tirar da lista" },
+        disabled: data.block.locked,
+        onPressed: event "act" { a: "tirar-site", id: args.site.id },
+      ),
+    ],
   ),
 );
 

@@ -47,8 +47,8 @@ widget root = Padding(
         color: data.theme.fg,
         onPressed: event "act" { a: "alternar" },
       ),
-      IconButton(icon: "step-over", tooltip: "pular pra próxima fase", onPressed: event "act" { a: "pular" }),
-      MenuButton(icon: "more", tooltip: "mais", menu: data.menu, onMenu: event "act" {}),
+      IconButton(icon: "step-over", tooltip: "Pular pra próxima fase", onPressed: event "act" { a: "pular" }),
+      MenuButton(icon: "more", tooltip: "Mais", menu: data.menu, onMenu: event "act" {}),
     ],
   ),
 );
