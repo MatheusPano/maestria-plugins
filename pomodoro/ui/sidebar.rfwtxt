@@ -36,7 +36,7 @@ widget root = ListView(
     ...for row in data.steppers:
       Stepper(row: row),
     SizedBox(height: 18.0),
-    Ruler(text: "Bloquear sites"),
+    Ruler(text: "Sites bloqueados no foco"),
     SizedBox(height: 4.0),
     BlockSection(),
     SizedBox(height: 18.0),
@@ -315,13 +315,41 @@ widget Toggle = Pressable(
 
 // --- o bloqueio de sites -----------------------------------------------------------
 
-// O interruptor, a instalação (uma vez, pede a senha), o campo pra pôr um site e
-// a lista. No meio do foco a lista trava: dá pra pôr site, não pra tirar.
+// Sem interruptor: a linha mostra os sites e abre o modal pra editar a lista;
+// com algum site, o foco bloqueia. A instalação (uma vez, pede a senha) aparece
+// só quando falta.
 widget BlockSection = Column(
   crossAxisAlignment: "stretch",
   children: [
-    ...for t in data.block.toggles:
-      Toggle(t: t),
+    Pressable(
+      radius: 6.0,
+      hoverColor: data.theme.hover,
+      onTap: event "act" { a: "sites" },
+      child: Padding(
+        padding: [2.0, 7.0, 2.0, 7.0],
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: "start",
+                children: [
+                  Text(
+                    text: data.block.label,
+                    maxLines: 2,
+                    overflow: "ellipsis",
+                    style: { fontSize: 12.5, color: switch data.block.empty { true: data.theme.faint, default: data.theme.dim } },
+                  ),
+                  ...for h in data.block.hint:
+                    Text(text: h, style: { fontSize: 10.5, color: data.theme.faint }),
+                ],
+              ),
+            ),
+            SizedBox(width: 10.0),
+            Glyph(icon: "edit", size: 14.0, color: data.theme.faint),
+          ],
+        ),
+      ),
+    ),
     switch data.block.install {
       true: Padding(
         padding: [0.0, 4.0, 0.0, 6.0],
@@ -344,45 +372,7 @@ widget BlockSection = Column(
       ),
       default: SizedBox(),
     },
-    switch data.block.input {
-      true: Padding(
-        padding: [0.0, 6.0, 0.0, 4.0],
-        child: TextInput(
-          id: "pomodoro.site",
-          placeholder: "Adicionar site (ex.: youtube.com)",
-          fontSize: 12.5,
-          clear: data.block.clear,
-          onSubmit: event "act" { a: "site" },
-        ),
-      ),
-      default: SizedBox(),
-    },
-    ...for e in data.block.error:
-      Padding(
-        padding: [2.0, 2.0, 2.0, 4.0],
-        child: Text(text: e, style: { fontSize: 11.0, color: data.theme.red }),
-      ),
-    ...for site in data.block.sites:
-      SiteRow(site: site),
   ],
-);
-
-widget SiteRow = SizedBox(
-  height: 30.0,
-  child: Row(
-    children: [
-      SizedBox(width: 2.0),
-      Expanded(
-        child: Text(text: args.site.label, maxLines: 1, overflow: "ellipsis", style: { fontSize: 12.5, color: data.theme.dim }),
-      ),
-      IconButton(
-        icon: "close",
-        tooltip: switch data.block.locked { true: "Só dá pra tirar depois do foco", default: "Tirar da lista" },
-        disabled: data.block.locked,
-        onPressed: event "act" { a: "tirar-site", id: args.site.id },
-      ),
-    ],
-  ),
 );
 
 // --- a animação --------------------------------------------------------------------

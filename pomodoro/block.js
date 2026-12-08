@@ -33,9 +33,23 @@ function normalizeSite(input) {
   return d.length <= 253 && DOMAIN.test(d) ? d : null;
 }
 
-/** Se agora é hora de bloquear: o foco começado, com o bloqueio ligado e algum site. */
-function shouldBlock(s, block) {
-  if (!block || !block.on || !Array.isArray(block.sites) || block.sites.length === 0) return false;
+/** A lista como se escreve no modal: separada por vírgula, espaço, ponto e
+ * vírgula ou linha. `sites` sem repetir, na ordem; `bad`, o que não é site. */
+function parseSites(text) {
+  const sites = [];
+  const bad = [];
+  for (const part of String(text || '').split(/[\s,;]+/)) {
+    if (!part) continue;
+    const d = normalizeSite(part);
+    if (!d) bad.push(part);
+    else if (!sites.includes(d)) sites.push(d);
+  }
+  return { sites, bad };
+}
+
+/** Se agora é hora de bloquear: o foco começado e algum site na lista. */
+function shouldBlock(s, sites) {
+  if (!Array.isArray(sites) || sites.length === 0) return false;
   return s.phase === 'focus' && (s.running || s.left != null);
 }
 
@@ -114,4 +128,4 @@ function createBlocker({ log = () => {} } = {}) {
   return { state: st, check, sync, install, forget };
 }
 
-module.exports = { normalizeSite, shouldBlock, createBlocker, HELPER };
+module.exports = { normalizeSite, parseSites, shouldBlock, createBlocker, HELPER };

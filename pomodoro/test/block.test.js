@@ -19,11 +19,21 @@ test('normalizeSite: recusa o que não é domínio', () => {
 
 const base = { phase: 'focus', running: true, left: null };
 
-test('shouldBlock: só no foco começado, ligado e com sites', () => {
-  assert.strictEqual(shouldBlock(base, { on: true, sites: ['a.com'] }), true);
-  assert.strictEqual(shouldBlock({ ...base, running: false, left: 1000 }, { on: true, sites: ['a.com'] }), true);
-  assert.strictEqual(shouldBlock({ ...base, running: false }, { on: true, sites: ['a.com'] }), false);
-  assert.strictEqual(shouldBlock({ ...base, phase: 'short' }, { on: true, sites: ['a.com'] }), false);
-  assert.strictEqual(shouldBlock(base, { on: false, sites: ['a.com'] }), false);
-  assert.strictEqual(shouldBlock(base, { on: true, sites: [] }), false);
+test('shouldBlock: só no foco começado e com algum site', () => {
+  assert.strictEqual(shouldBlock(base, ['a.com']), true);
+  assert.strictEqual(shouldBlock({ ...base, running: false, left: 1000 }, ['a.com']), true);
+  assert.strictEqual(shouldBlock({ ...base, running: false }, ['a.com']), false);
+  assert.strictEqual(shouldBlock({ ...base, phase: 'short' }, ['a.com']), false);
+  assert.strictEqual(shouldBlock(base, []), false);
+});
+
+const { parseSites } = require('../block');
+
+test('parseSites: vírgula, espaço ou linha; sem repetir; separa o que não é site', () => {
+  assert.deepStrictEqual(parseSites('youtube.com, https://www.instagram.com/x\nx.com;  youtube.com'), {
+    sites: ['youtube.com', 'instagram.com', 'x.com'],
+    bad: [],
+  });
+  assert.deepStrictEqual(parseSites('youtube.com, banana'), { sites: ['youtube.com'], bad: ['banana'] });
+  assert.deepStrictEqual(parseSites('  '), { sites: [], bad: [] });
 });
