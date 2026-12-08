@@ -21,10 +21,13 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const mx = require('./maestria');
+const { normalizeSite, shouldBlock, createBlocker } = require('./block');
 
 const FLOAT = 'timer';
 const SIZE = { width: 228, height: 58 };
 const PHASES = { focus: 'foco', short: 'pausa curta', long: 'pausa longa' };
+/** [text] com a primeira letra maiúscula: os rótulos; o PHASES fica minúsculo pro meio das frases. */
+const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const SOUND = '/System/Library/Sounds/Glass.aiff';
 const OVERLAY_SRC = path.join(__dirname, 'overlay', 'overlay.swift');
 const OVERLAY_LINUX = path.join(__dirname, 'overlay', 'overlay_linux.py');
@@ -39,33 +42,33 @@ const LINUX_PLAYERS = [
 
 // A animação de cada fase que começa: o título fixo, e o desenho e a cor que
 // você escolhe na aba, entre estes.
-const TITLES = { focus: 'hora do foco', short: 'hora da pausa', long: 'pausa longa' };
+const TITLES = { focus: 'Hora do foco', short: 'Hora da pausa', long: 'Pausa longa' };
 
 // Cada desenho é um SF Symbol no macOS (pintado na cor da fase) e um emoji no
 // Linux, que não tem os símbolos da Apple. A aba mostra o emoji nos dois.
 const ICONS = [
-  { id: 'brain', label: 'cérebro', emoji: '🧠', symbol: 'brain.head.profile' },
-  { id: 'flame', label: 'fogo', emoji: '🔥', symbol: 'flame.fill' },
-  { id: 'target', label: 'alvo', emoji: '🎯', symbol: 'target' },
-  { id: 'laptop', label: 'computador', emoji: '💻', symbol: 'laptopcomputer' },
-  { id: 'alarm', label: 'despertador', emoji: '⏰', symbol: 'alarm.fill' },
-  { id: 'sparkles', label: 'brilho', emoji: '✨', symbol: 'sparkles' },
-  { id: 'coffee', label: 'café', emoji: '☕', symbol: 'cup.and.saucer.fill' },
-  { id: 'leaf', label: 'folha', emoji: '🌿', symbol: 'leaf.fill' },
-  { id: 'walk', label: 'caminhada', emoji: '🚶', symbol: 'figure.walk' },
-  { id: 'meditate', label: 'meditação', emoji: '🧘', symbol: 'figure.mind.and.body' },
-  { id: 'sun', label: 'sol', emoji: '☀️', symbol: 'sun.max.fill' },
-  { id: 'moon', label: 'lua', emoji: '🌙', symbol: 'moon.fill' },
+  { id: 'brain', label: 'Cérebro', emoji: '🧠', symbol: 'brain.head.profile' },
+  { id: 'flame', label: 'Fogo', emoji: '🔥', symbol: 'flame.fill' },
+  { id: 'target', label: 'Alvo', emoji: '🎯', symbol: 'target' },
+  { id: 'laptop', label: 'Computador', emoji: '💻', symbol: 'laptopcomputer' },
+  { id: 'alarm', label: 'Despertador', emoji: '⏰', symbol: 'alarm.fill' },
+  { id: 'sparkles', label: 'Brilho', emoji: '✨', symbol: 'sparkles' },
+  { id: 'coffee', label: 'Café', emoji: '☕', symbol: 'cup.and.saucer.fill' },
+  { id: 'leaf', label: 'Folha', emoji: '🌿', symbol: 'leaf.fill' },
+  { id: 'walk', label: 'Caminhada', emoji: '🚶', symbol: 'figure.walk' },
+  { id: 'meditate', label: 'Meditação', emoji: '🧘', symbol: 'figure.mind.and.body' },
+  { id: 'sun', label: 'Sol', emoji: '☀️', symbol: 'sun.max.fill' },
+  { id: 'moon', label: 'Lua', emoji: '🌙', symbol: 'moon.fill' },
 ];
 const COLORS = [
-  { id: 'red', label: 'vermelho', hex: '#F07A83' },
-  { id: 'orange', label: 'laranja', hex: '#F2A65A' },
-  { id: 'yellow', label: 'amarelo', hex: '#F2CD73' },
-  { id: 'green', label: 'verde', hex: '#8BD88B' },
-  { id: 'teal', label: 'turquesa', hex: '#5EE3C1' },
-  { id: 'blue', label: 'azul', hex: '#72B6F2' },
-  { id: 'purple', label: 'roxo', hex: '#B69CF5' },
-  { id: 'pink', label: 'rosa', hex: '#F5A3D0' },
+  { id: 'red', label: 'Vermelho', hex: '#F07A83' },
+  { id: 'orange', label: 'Laranja', hex: '#F2A65A' },
+  { id: 'yellow', label: 'Amarelo', hex: '#F2CD73' },
+  { id: 'green', label: 'Verde', hex: '#8BD88B' },
+  { id: 'teal', label: 'Turquesa', hex: '#5EE3C1' },
+  { id: 'blue', label: 'Azul', hex: '#72B6F2' },
+  { id: 'purple', label: 'Roxo', hex: '#B69CF5' },
+  { id: 'pink', label: 'Rosa', hex: '#F5A3D0' },
 ];
 const SCENE_DEFAULTS = {
   focus: { icon: 'brain', color: 'red' },
@@ -90,16 +93,16 @@ function argb(hex) {
 }
 // O que falta, por sistema, quando a animação não sobe: vai no recado.
 const OVERLAY_NEEDS = {
-  darwin: 'a animação precisa do swiftc (as Command Line Tools do Xcode)',
-  linux: 'a animação precisa do python3 com GTK: sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0',
+  darwin: 'A animação precisa do swiftc (as Command Line Tools do Xcode)',
+  linux: 'A animação precisa do python3 com GTK: sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0',
 };
 
 // Os tempos ajustáveis: o passo do − e do +, e até onde vão.
 const STEPS = {
-  focus: { label: 'foco', unit: 'min', step: 5, min: 5, max: 120 },
-  short: { label: 'pausa curta', unit: 'min', step: 1, min: 1, max: 30 },
-  long: { label: 'pausa longa', unit: 'min', step: 5, min: 5, max: 60 },
-  longEvery: { label: 'pausa longa a cada', unit: 'focos', step: 1, min: 2, max: 8 },
+  focus: { label: 'Foco', unit: 'min', step: 5, min: 5, max: 120 },
+  short: { label: 'Pausa curta', unit: 'min', step: 1, min: 1, max: 30 },
+  long: { label: 'Pausa longa', unit: 'min', step: 5, min: 5, max: 60 },
+  longEvery: { label: 'Pausa longa a cada', unit: 'focos', step: 1, min: 2, max: 8 },
 };
 const PRESETS = [
   { id: '25-5', focus: 25, short: 5 },
@@ -107,12 +110,12 @@ const PRESETS = [
   { id: '90-20', focus: 90, short: 20 },
 ];
 const TOGGLES = [
-  { id: 'autoStart', label: 'começar a próxima sozinho', hint: 'desligado, a fase nova espera o play' },
-  { id: 'notify', label: 'notificação' },
-  { id: 'overlay', label: 'animação na tela', hint: 'por cima de tudo, mesmo com outro app na frente' },
-  { id: 'sound', label: 'som', hint: process.platform === 'darwin' ? 'o Glass do macOS' : 'o "complete" do sistema' },
+  { id: 'autoStart', label: 'Começar a próxima sozinho', hint: 'Desligado, a fase nova espera o play' },
+  { id: 'notify', label: 'Notificação' },
+  { id: 'overlay', label: 'Animação na tela', hint: 'Por cima de tudo, mesmo com outro app na frente' },
+  { id: 'sound', label: 'Som', hint: process.platform === 'darwin' ? 'O Glass do macOS' : 'O "complete" do sistema' },
 ];
-const PANEL = { id: 'visible', label: 'painel flutuante', hint: 'o pequeno, por cima da janela; arraste pra onde quiser' };
+const PANEL = { id: 'visible', label: 'Painel flutuante', hint: 'O pequeno, por cima da janela; arraste pra onde quiser' };
 const DEFAULTS = {
   focus: 25,
   short: 5,
@@ -124,6 +127,7 @@ const DEFAULTS = {
   overlay: true,
   confetti: true,
 };
+const BLOCK_DEFAULTS = { on: false, sites: [] };
 
 const env = {
   dataDir: process.env.MAESTRIA_PLUGIN_DATA || '',
@@ -138,7 +142,13 @@ const env = {
   building: null, // a compilação em andamento
   editing: 'focus', // a fase cuja animação a aba está mostrando pra editar
   ready: false, // o initialize já voltou: antes dele a janela não conversa
+  textInput: false, // a Maestria tem o `TextInput`
+  siteError: '', // o recado do site que não entrou na lista
+  siteClear: 0, // muda pra esvaziar o campo do site
+  installing: false, // a janela da senha está aberta
 };
+
+const blocker = createBlocker({ log: (...a) => mx.log(...a) });
 
 // O que vai pro disco. `round` é quantos focos o ciclo já teve (volta a zero
 // depois da pausa longa); `left` é o que sobrou de uma fase pausada no meio.
@@ -265,8 +275,8 @@ function announce(was) {
   const then = s.running ? `começou ${next}` : `aperte o play pra começar ${next}`;
   const body =
     was === 'focus'
-      ? `foco feito (${today()} hoje). Agora ${then}.`
-      : `a ${PHASES[was]} acabou. Agora ${then}.`;
+      ? `Foco feito (${today()} hoje). Agora ${then}.`
+      : `A ${PHASES[was]} acabou. Agora ${then}.`;
   if (cfg('notify')) {
     mx.request('window.notify', { title: 'Pomodoro', body }).catch((e) => mx.log('notify:', e.message));
   }
@@ -409,9 +419,9 @@ async function overlay(was, phase = s.phase, running = s.running) {
   const scene = sceneOf(phase);
   const then = running ? 'já começou' : 'aperte o play pra começar';
   const subtitle = {
-    focus: `${was === 'long' ? 'ciclo novo · ' : ''}${cfg('focus')} min · ${Math.min((was === 'long' ? 0 : s.round) + 1, cfg('longEvery'))} de ${cfg('longEvery')} · ${then}`,
-    short: `foco feito · ${focos(today())} hoje · ${cfg('short')} min pra respirar`,
-    long: `ciclo completo · ${cfg('long')} min longe da tela`,
+    focus: `${was === 'long' ? 'Ciclo novo · ' : ''}${cfg('focus')} min · ${Math.min((was === 'long' ? 0 : s.round) + 1, cfg('longEvery'))} de ${cfg('longEvery')} · ${then}`,
+    short: `Foco feito · ${focos(today())} hoje · ${cfg('short')} min pra respirar`,
+    long: `Ciclo completo · ${cfg('long')} min longe da tela`,
   }[phase];
   const p = spawn(runner.cmd, runner.args(scene, subtitle), {
     stdio: 'ignore',
@@ -439,6 +449,7 @@ function schedule() {
 function changed() {
   save();
   schedule();
+  applyBlock();
   render();
 }
 
@@ -456,7 +467,7 @@ function fresh() {
 
 function label() {
   const every = cfg('longEvery');
-  let text = PHASES[s.phase];
+  let text = cap(PHASES[s.phase]);
   if (s.phase === 'focus') text += ` · ${Math.min(s.round + 1, every)} de ${every}`;
   if (!s.running && !fresh()) text += ' · pausado';
   return text;
@@ -485,14 +496,14 @@ function floatData() {
   return {
     ...common(),
     menu: [
-      { label: `hoje: ${focos(today())}`, icon: 'check', action: 'nada', disabled: true },
+      { label: `Hoje: ${focos(today())}`, icon: 'check', action: 'nada', disabled: true },
       { divider: true },
-      { label: 'foco agora', icon: 'clock', action: 'fase:focus', disabled: s.phase === 'focus' && fresh() },
-      { label: 'pausa curta agora', icon: 'pause', action: 'fase:short', disabled: s.phase === 'short' && fresh() },
-      { label: 'pausa longa agora', icon: 'pause', action: 'fase:long', disabled: s.phase === 'long' && fresh() },
-      { label: 'zerar o ciclo', icon: 'restart', action: 'zerar' },
+      { label: 'Foco agora', icon: 'clock', action: 'fase:focus', disabled: s.phase === 'focus' && fresh() },
+      { label: 'Pausa curta agora', icon: 'pause', action: 'fase:short', disabled: s.phase === 'short' && fresh() },
+      { label: 'Pausa longa agora', icon: 'pause', action: 'fase:long', disabled: s.phase === 'long' && fresh() },
+      { label: 'Zerar o ciclo', icon: 'restart', action: 'zerar' },
       { divider: true },
-      { label: 'esconder o painel', icon: 'remove', action: 'esconder' },
+      { label: 'Esconder o painel', icon: 'remove', action: 'esconder' },
     ],
   };
 }
@@ -501,11 +512,11 @@ function sideData() {
   const every = cfg('longEvery');
   return {
     ...common(),
-    today: `hoje: ${focos(today())}`,
+    today: `Hoje: ${focos(today())}`,
     // As bolinhas do ciclo: os focos já feitos acesos.
     dots: Array.from({ length: every }, (_, i) => i < s.round),
     focusColor: argb(sceneOf('focus').color.hex),
-    phases: Object.entries(PHASES).map(([id, text]) => ({ id, label: text, active: s.phase === id })),
+    phases: Object.entries(PHASES).map(([id, text]) => ({ id, label: cap(text), active: s.phase === id })),
     presets: PRESETS.map((p) => ({
       id: p.id,
       label: `${p.focus} · ${p.short}`,
@@ -521,6 +532,7 @@ function sideData() {
     toggles: TOGGLES.map((t) => ({ id: t.id, label: t.label, hint: t.hint ? [t.hint] : [], on: cfg(t.id) })),
     panel: [{ id: PANEL.id, label: PANEL.label, hint: [PANEL.hint], on: s.visible }],
     anim: animData(),
+    block: blockData(),
   };
 }
 
@@ -528,12 +540,85 @@ function sideData() {
 function animData() {
   const scene = sceneOf(env.editing);
   return {
-    phases: Object.entries(PHASES).map(([id, text]) => ({ id, label: text, active: env.editing === id })),
+    phases: Object.entries(PHASES).map(([id, text]) => ({ id, label: cap(text), active: env.editing === id })),
     icons: ICONS.map((i) => ({ id: i.id, label: i.label, emoji: i.emoji, active: i.id === scene.icon.id })),
     colors: COLORS.map((c) => ({ id: c.id, label: c.label, value: argb(c.hex), active: c.id === scene.color.id })),
     color: argb(scene.color.hex),
-    toggles: [{ id: 'confetti', label: 'confete', hint: [], on: cfg('confetti') }],
-    test: `ver a animação de ${PHASES[env.editing]}`,
+    toggles: [{ id: 'confetti', label: 'Confete', hint: [], on: cfg('confetti') }],
+    test: `Ver a animação de ${PHASES[env.editing]}`,
+  };
+}
+
+// --- o bloqueio de sites ---------------------------------------------------------
+
+function blockCfg() {
+  const b = s.config.block || {};
+  return {
+    on: typeof b.on === 'boolean' ? b.on : BLOCK_DEFAULTS.on,
+    sites: Array.isArray(b.sites) ? b.sites.filter((d) => normalizeSite(d) === d) : [],
+  };
+}
+
+/** Bloqueando agora: aí não dá pra desligar nem tirar site, só pôr. */
+function blocking() {
+  return shouldBlock(s, blockCfg());
+}
+
+function applyBlock() {
+  const b = blockCfg();
+  // Depois de cada tentativa, a aba mostra o estado novo (bloqueado, erro).
+  blocker.sync(blocking() ? b.sites : []).then(() => renderSide());
+}
+
+function setBlock(patch) {
+  setConfig({ block: { ...blockCfg(), ...patch } });
+}
+
+function addSite(text) {
+  const d = normalizeSite(text);
+  if (!d) {
+    env.siteError = `"${String(text || '').trim()}" não é um endereço de site`;
+    return renderSide();
+  }
+  env.siteError = '';
+  env.siteClear += 1;
+  const b = blockCfg();
+  if (!b.sites.includes(d)) setBlock({ sites: [...b.sites, d] });
+  else renderSide();
+}
+
+async function installBlock() {
+  if (env.installing) return;
+  env.installing = true;
+  renderSide();
+  await blocker.install();
+  env.installing = false;
+  blocker.forget();
+  applyBlock();
+  renderSide();
+}
+
+/** A seção "Bloquear sites" da aba. */
+function blockData() {
+  const b = blockCfg();
+  const st = blocker.state;
+  const locked = blocking();
+  let hint;
+  if (!st.supported) hint = 'Só no Linux, por enquanto';
+  else if (!st.installed && b.on) hint = 'Precisa instalar o bloqueio no sistema (pede a senha uma vez)';
+  else if (st.error && b.on) hint = `Não bloqueou: ${st.error}`;
+  else if (locked) hint = `Bloqueando ${b.sites.length === 1 ? '1 site' : `${b.sites.length} sites`} até o foco acabar`;
+  else if (b.on && !b.sites.length) hint = 'Adicione os sites abaixo';
+  else hint = 'Nenhum navegador abre esses sites durante o foco';
+  return {
+    toggles: [{ id: 'block', label: 'Bloquear sites no foco', hint: [hint], on: b.on }],
+    install: st.supported && !st.installed && b.on,
+    installLabel: env.installing ? 'Esperando a senha…' : 'Instalar o bloqueio no sistema',
+    input: env.textInput && st.supported,
+    clear: env.siteClear,
+    error: env.siteError ? [env.siteError] : [],
+    locked,
+    sites: b.sites.map((d) => ({ id: d, label: d })),
   };
 }
 
@@ -569,7 +654,7 @@ async function renderFloat() {
       if (!env.shown) {
         await mx.request('view.open', {
           viewId: FLOAT,
-          title: 'pomodoro',
+          title: 'Pomodoro',
           rfw: { library: env.float },
           data: floatData(),
         });
@@ -611,7 +696,9 @@ async function setVisible(on) {
   render();
 }
 
-async function act(a, id) {
+async function act(a, id, text) {
+  // O recado do site recusado some na próxima coisa que você fizer.
+  if (a !== 'site') env.siteError = '';
   if (a === 'alternar') toggle();
   else if (a === 'pular') advance({ finished: false });
   else if (a === 'zerar') reset();
@@ -636,11 +723,21 @@ async function act(a, id) {
     await overlay(phase === 'focus' ? 'short' : 'focus', phase, cfg('autoStart'));
     if (!env.overlay) {
       await mx.request('window.showBanner', {
-        text: OVERLAY_NEEDS[process.platform] || 'a animação só existe no macOS e no Linux',
+        text: OVERLAY_NEEDS[process.platform] || 'A animação só existe no macOS e no Linux',
       });
     }
+  } else if (a === 'site') {
+    addSite(text);
+  } else if (a === 'tirar-site') {
+    if (!blocking()) setBlock({ sites: blockCfg().sites.filter((d) => d !== id) });
+  } else if (a === 'instalar-bloqueio') {
+    await installBlock();
   } else if (a === 'toggle') {
     if (id === 'visible') await setVisible(!s.visible);
+    else if (id === 'block') {
+      // No meio do foco o bloqueio não desliga: só depois que ele acabar.
+      if (!blocking()) setBlock({ on: !blockCfg().on });
+    }
     else if (typeof DEFAULTS[id] === 'boolean') setConfig({ [id]: !cfg(id) });
   }
 }
@@ -683,6 +780,7 @@ function save() {
 
 mx.onRequest('initialize', (p) => {
   env.floats = p.floats >= 1;
+  env.textInput = p.textInput >= 1;
   if (p.dataDir) env.dataDir = p.dataDir;
   load();
   // Prepara a animação já, em segundo plano (compila no macOS, confere o GTK no
@@ -696,6 +794,9 @@ mx.onRequest('initialize', (p) => {
     env.ready = true;
     schedule();
     render();
+    // Confere o ajudante e põe o /etc/hosts no estado de agora: bloqueia o
+    // foco que já vinha, e libera o que ficou de quando o app fechou.
+    blocker.check().then(() => applyBlock());
   });
   if (!env.floats) mx.log('esta Maestria não tem o flutuante (floats); o pomodoro abre numa janela');
   return {};
@@ -708,7 +809,7 @@ mx.onRequest('command.invoke', async ({ command }) => {
     await act(command);
     if (command === 'alternar' && !s.visible) {
       await mx.request('window.showBanner', {
-        text: s.running ? `${PHASES[s.phase]}: ${clock(remaining())}` : `pausado em ${clock(remaining())}`,
+        text: s.running ? `${cap(PHASES[s.phase])}: ${clock(remaining())}` : `Pausado em ${clock(remaining())}`,
       });
     }
   }
@@ -728,7 +829,7 @@ mx.onNotification('view.action', async ({ viewId, action, values }) => {
   if (viewId !== FLOAT && viewId !== 'sidebar') return;
   const v = values || {};
   // Do menu a escolha vem em `action`; dos botões, em `a`.
-  await act(v.action || v.a || action, v.id);
+  await act(v.action || v.a || action, v.id, v.text);
 });
 
 mx.onNotification('shutdown', () => {
