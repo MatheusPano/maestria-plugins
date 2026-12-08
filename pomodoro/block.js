@@ -7,8 +7,11 @@
 // uma regra do sudo que deixa só você rodá-lo sem senha. A instalação pede a
 // senha pelo pkexec; dali em diante o plugin liga e desliga sozinho.
 //
-// Só no Linux. O que já estava aberto antes do foco pode seguir aberto até o
-// navegador esquecer o endereço (cerca de um minuto).
+// O ajudante também escreve a regra URLBlocklist do Chrome, do Chromium e do
+// Brave: lá o site aparece como bloqueado, com os subdomínios.
+//
+// Só no Linux. Quando o ajudante do plugin é mais novo que o instalado
+// (`VERSION` no ajudante), a aba oferece atualizar: pede a senha de novo.
 
 'use strict';
 
@@ -53,20 +56,28 @@ function shouldBlock(s, sites) {
   return s.phase === 'focus' && (s.running || s.left != null);
 }
 
+/** A `VERSION` do ajudante que vem com o plugin. */
+function bundledVersion() {
+  const m = /^VERSION = (\d+)$/m.exec(fs.readFileSync(HELPER_SRC, 'utf8'));
+  return m ? Number(m[1]) : 0;
+}
+
 function run(cmd, args) {
   return new Promise((resolve) => {
-    const p = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
     let err = '';
+    p.stdout.on('data', (d) => (out += d));
     p.stderr.on('data', (d) => (err += d));
-    p.on('error', (e) => resolve({ code: -1, err: e.message }));
-    p.on('exit', (code) => resolve({ code, err: err.trim() }));
+    p.on('error', (e) => resolve({ code: -1, out: '', err: e.message }));
+    p.on('exit', (code) => resolve({ code, out: out.trim(), err: err.trim() }));
   });
 }
 
 /** Aplica no sistema a lista que vale agora, uma chamada por vez e sempre a
  * mais recente. `applied` é o que já está no /etc/hosts (null: não se sabe). */
 function createBlocker({ log = () => {} } = {}) {
-  const st = { supported: process.platform === 'linux', installed: false, applied: null, error: '' };
+  const st = { supported: process.platform === 'linux', installed: false, outdated: false, applied: null, error: '' };
   let want = null;
   let busy = null;
 
@@ -76,6 +87,11 @@ function createBlocker({ log = () => {} } = {}) {
     // `-l` passa mesmo sem a regra, por isso o arquivo também.
     const r = fs.existsSync(HELPER) ? await run('sudo', ['-n', '-l', HELPER]) : { code: 1 };
     st.installed = r.code === 0;
+    if (st.installed) {
+      // O ajudante da versão 1 não tem o `version`: sai com erro, e conta como velho.
+      const v = await run('sudo', ['-n', HELPER, 'version']);
+      st.outdated = !(v.code === 0 && Number(v.out) >= bundledVersion());
+    }
     return st.installed;
   }
 
@@ -128,4 +144,4 @@ function createBlocker({ log = () => {} } = {}) {
   return { state: st, check, sync, install, forget };
 }
 
-module.exports = { normalizeSite, parseSites, shouldBlock, createBlocker, HELPER };
+module.exports = { normalizeSite, parseSites, shouldBlock, createBlocker, bundledVersion, HELPER };

@@ -639,8 +639,12 @@ function blockData() {
     label: sites.length ? sites.join(', ') : 'Nenhum site. Clique para escolher',
     empty: sites.length === 0,
     hint: hint ? [hint] : [],
-    install: st.supported && !st.installed && sites.length > 0,
-    installLabel: env.installing ? 'Esperando a senha…' : 'Instalar o bloqueio no sistema',
+    install: st.supported && (!st.installed || st.outdated) && sites.length > 0,
+    installLabel: env.installing
+      ? 'Esperando a senha…'
+      : st.installed
+        ? 'Atualizar o bloqueio no sistema (mostra "bloqueado" no navegador)'
+        : 'Instalar o bloqueio no sistema',
   };
 }
 

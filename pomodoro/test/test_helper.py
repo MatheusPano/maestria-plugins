@@ -54,5 +54,56 @@ class Validate(unittest.TestCase):
             self.assertFalse(helper.valid(d), repr(d))
 
 
+class Policy(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = os.path.join(self.tmp.name, 'opt', 'chrome')
+        self.managed = os.path.join(self.base, 'policies', 'managed')
+        os.makedirs(self.managed)
+        with open(os.path.join(self.managed, 'bloqueio-x.json'), 'w') as f:
+            f.write('{ "URLBlocklist": ["x.com", "t.co"] }')
+        self.ours = os.path.join(self.managed, helper.POLICY_NAME)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_name_sorts_last_so_chrome_reads_it_last(self):
+        self.assertGreater(helper.POLICY_NAME, 'bloqueio-x.json')
+        self.assertGreater(helper.POLICY_NAME, 'z-anything.json')
+
+    def test_block_keeps_other_files_lists(self):
+        helper.apply_policy(self.managed, ['youtube.com'])
+        import json
+        with open(self.ours) as f:
+            data = json.load(f)
+        self.assertEqual(data['URLBlocklist'], ['x.com', 't.co', 'youtube.com'])
+        self.assertEqual(os.stat(self.ours).st_mode & 0o777, 0o644)
+
+    def test_block_ignores_its_own_previous_file_and_broken_json(self):
+        with open(os.path.join(self.managed, 'quebrado.json'), 'w') as f:
+            f.write('{ nada')
+        helper.apply_policy(self.managed, ['youtube.com'])
+        helper.apply_policy(self.managed, ['instagram.com'])
+        import json
+        with open(self.ours) as f:
+            self.assertEqual(json.load(f)['URLBlocklist'], ['x.com', 't.co', 'instagram.com'])
+
+    def test_unblock_removes_only_ours(self):
+        helper.apply_policy(self.managed, ['youtube.com'])
+        helper.apply_policy(self.managed, [])
+        self.assertFalse(os.path.exists(self.ours))
+        self.assertTrue(os.path.exists(os.path.join(self.managed, 'bloqueio-x.json')))
+        helper.apply_policy(self.managed, [])  # sem arquivo, sem erro
+
+    def test_dirs_only_for_installed_browsers(self):
+        dirs = helper.policy_dirs([(self.base, self.managed), (os.path.join(self.tmp.name, 'brave'), '/nao/existe')])
+        self.assertEqual(dirs, [self.managed])
+
+    def test_version_is_a_number(self):
+        self.assertIsInstance(helper.VERSION, int)
+        self.assertGreaterEqual(helper.VERSION, 2)
+
+
 if __name__ == '__main__':
     unittest.main()

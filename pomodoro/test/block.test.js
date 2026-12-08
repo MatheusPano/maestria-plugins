@@ -37,3 +37,9 @@ test('parseSites: vírgula, espaço ou linha; sem repetir; separa o que não é 
   assert.deepStrictEqual(parseSites('youtube.com, banana'), { sites: ['youtube.com'], bad: ['banana'] });
   assert.deepStrictEqual(parseSites('  '), { sites: [], bad: [] });
 });
+
+const { bundledVersion } = require('../block');
+
+test('bundledVersion: a versão do ajudante que vem com o plugin', () => {
+  assert.ok(bundledVersion() >= 2);
+});
