@@ -94,7 +94,7 @@ function view(list, picked, idle = DEFAULT_IDLE) {
     isEmpty: list.length === 0,
     empty: 'Nenhuma aba parada há tanto tempo.',
     summary: `${on.length} ${on.length === 1 ? 'marcada' : 'marcadas'} · ${list.length - on.length === 1 ? 'fica 1 aberta' : `ficam ${list.length - on.length} abertas`}`,
-    run: on.length ? `Fechar ${on.length} e guardar no histórico` : 'Nada marcado',
+    run: on.length ? `Fechar ${on.length} e guardar nos relatórios` : 'Nada marcado',
     canRun: on.length > 0,
   };
 }

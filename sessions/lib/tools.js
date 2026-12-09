@@ -3,7 +3,6 @@
 
 const path = require('path');
 const { tinted, colorOf, isOpen, bare } = require('./links');
-const history = require('./history');
 const closer = require('./closer');
 const { typeInto } = require('./wake');
 const { STATES, MAX_BULLETS, RESTING, PROMPT, agentsOf, commandsOf, behindOf, behind, running, stateOf, flagOf, sameText } = require('./cards');
@@ -293,16 +292,16 @@ async function close({ tabId: asked }, ctx) {
   }
   if (behindOf(s)) throw new ToolError(`A sessão ${tabId} ainda está ${behind(s)}; espere terminar.`);
   const reply = s.reply || (ctx.replyOf ? ctx.replyOf(s) : null);
-  const entry = history.record(links, { key, session: { ...s, reply }, by: `gerente ${bare(links.nodes[me].name)}` });
+  const entry = ctx.report.close({ ...s, reply }, `gerente ${bare(links.nodes[me].name)}`);
   try {
     await ctx.request('session.close', { tabId });
   } catch (e) {
-    history.forget(links, entry.id);
+    ctx.report.undo(entry);
     throw e;
   }
   relay.forget(links, key);
   ctx.save();
-  const body = `${entry.name}: ${history.whatOf(entry)}`;
+  const body = `${entry.name}: ${ctx.report.summary(entry.line)}`;
   await ctx.request('window.notify', { title: 'Sessão fechada pelo gerente', body }).catch(() => ctx.request('window.showBanner', { text: `fechada: ${body}` }).catch(() => {}));
   return ok({ ...moved(asked, tabId), closed: true });
 }

@@ -19,7 +19,7 @@ function setup() {
   return { l, g, kid };
 }
 
-const cols = (b) => Object.fromEntries(b.cols.map((c) => [c.state, c.cards]));
+const cols = (b) => ({ ...Object.fromEntries(b.cols.map((c) => [c.state, c.cards])), done: b.rested });
 
 test('quem espera você ganha do cartão; sem cartão, o status ao vivo decide', () => {
   assert.equal(stateOf({ state: 'done' }, { needsYou: true }), 'needs_you');
@@ -51,7 +51,7 @@ test('sessão hibernada, encerrada ou fechada não está trabalhando; cartão "w
   assert.equal(stateOf({ state: 'done', dismissed: true }, { status: 'tool' }), 'done');
 });
 
-test('o quadro separa as três colunas (precisa de você: quem espera há mais tempo primeiro), feito só de hoje', () => {
+test('the board has two columns (waiting on you: longest wait first); open tabs with nothing pending fold at the end of the first', () => {
   const { l, g, kid } = setup();
   kid('a', { state: 'needs_you', since: min(5) });
   kid('b', { state: 'needs_you', since: min(90) });
@@ -65,9 +65,9 @@ test('o quadro separa as três colunas (precisa de você: quem espera há mais t
   assert.deepEqual(c.needs_you.map((x) => x.title), ['b', 'a']);
   assert.deepEqual(c.needs_you.map((x) => x.waiting), ['há 1 h', 'há 5 min']);
   assert.deepEqual(c.working.map((x) => x.title), ['d', 'c']);
-  assert.deepEqual(c.done.map((x) => x.title), ['e']);
-  assert.equal(b.older, 'ontem e antes · 1');
-  assert.deepEqual(b.cols.map((x) => x.count), ['2', '2', '1']);
+  assert.deepEqual(c.done.map((x) => x.title), ['f', 'e']);
+  assert.deepEqual(b.cols.map((x) => x.count), ['2', '2']);
+  assert.deepEqual([b.cols[0].rested, b.cols[0].restedCards, b.cols[1].rested], ['2 abertas sem pendência', [], '']);
   assert.equal(c.needs_you[1].age, 'há 5 min');
   assert.equal(c.needs_you[0].age, 'há 1 h');
   assert.equal(c.needs_you[1].task, '#97');
@@ -170,18 +170,17 @@ test('o painel manda a biblioteca rfw e o título do gerente', () => {
   assert.equal(p.data.cols[0].isEmpty, true);
 });
 
-test('o de antes de hoje abre e fecha, e o topo não repete a pasta quando ela é o nome', () => {
+test('the group of open tabs with nothing pending opens and closes, and the top does not repeat the folder when it is the name', () => {
   const { l, g, kid } = setup();
   l.nodes[g].name = '~';
   kid('f', { state: 'done', doneAt: NOW - 30 * 3600000 });
   const sessions = [{ id: 'g', title: '▲ ~', cwd: '/home/w' }, { id: 'f', title: 'f', status: 'idle' }];
   let b = board(l, g, sessions, {}, NOW);
   assert.equal(b.folder, '');
-  assert.equal(b.older, 'ontem e antes · 1');
-  assert.equal(cols(b).done.length, 0);
-  b = board(l, g, sessions, { showOld: true }, NOW);
-  assert.equal(b.older, 'esconder os de antes de hoje');
-  assert.equal(cols(b).done.length, 1);
+  assert.deepEqual([b.cols[0].rested, b.cols[0].restedCards.length, b.cols[0].isEmpty], ['1 aberta sem pendência', 0, false]);
+  b = board(l, g, sessions, { showRested: true }, NOW);
+  assert.deepEqual([b.cols[0].rested, b.cols[0].restedCards.map((c) => c.title)], ['esconder as sem pendência', ['f']]);
+  assert.equal(board(l, g, [sessions[0]], {}, NOW).rested.length, 0, 'a done card whose tab closed is in the reports, not on the board');
 });
 
 test('a aba pedindo você passa por cima de um cartão velho: vai pra Precisa de você com o pedido da aba', () => {
@@ -287,10 +286,14 @@ test('todo cartão com sessão viva tem caixa de mensagem; o feito só abre a ca
   const sessions = [{ id: 'g', title: 'g' }, { id: 'w', title: 'w', status: 'tool' }, { id: 'q', title: 'q', status: 'idle' }, { id: 'd', title: 'd', status: 'idle' }];
   const ui = { writing: { [d]: true } };
   const b = board(l, g, sessions, ui, NOW);
-  const all = Object.fromEntries(b.cols.flatMap((c) => c.cards).map((c) => [c.title, c]));
-  assert.deepEqual(['w', 'q', 'd', 'x'].map((t) => all[t].canMessage), [true, false, true, false]);
+  const all = Object.fromEntries([...b.cols.flatMap((c) => c.cards), ...b.rested].map((c) => [c.title, c]));
+  assert.deepEqual(['w', 'q', 'd'].map((t) => all[t].canMessage), [true, false, true]);
+  assert.equal(all.x, undefined, 'a working card of a closed tab outside a turn ended: it is in the reports');
   assert.deepEqual([all.w.writing, all.d.writing], [false, true]);
-  const closeOf = (s) => board(l, g, [sessions[0], { id: 'd', title: 'd', ...s }], {}, NOW).cols.flatMap((c) => c.cards).find((c) => c.title === 'd').canClose;
+  const closeOf = (s) => {
+    const shown = board(l, g, [sessions[0], { id: 'd', title: 'd', ...s }], {}, NOW);
+    return [...shown.cols.flatMap((c) => c.cards), ...shown.rested].find((c) => c.title === 'd').canClose;
+  };
   assert.deepEqual(
     [{ status: 'idle' }, { status: 'unknown' }, { status: 'idle', backgroundAgents: 1 }, { status: 'working', hibernated: true }].map(closeOf),
     [true, false, false, true],
@@ -317,8 +320,7 @@ test('todas: cada conversa do Claude aberta, com ou sem gerente, classificada; t
   const c = cols(b);
   assert.deepEqual(c.needs_you.map((x) => x.title), ['pergunta']);
   assert.deepEqual(c.working.map((x) => x.title), ['w']);
-  assert.deepEqual(c.done.map((x) => x.title), ['g', 'feita']);
-  assert.equal(b.older, 'ontem e antes · 1');
+  assert.deepEqual(c.done.map((x) => x.title), ['g', 'feita', 'vazia']);
   const feita = c.done.find((x) => x.title === 'feita');
   assert.deepEqual([feita.key, feita.headline, feita.color, feita.acts.detail, feita.canMessage], ['@f', 'Pronto', 0xff8b8b8b, 'focus:f', true]);
   assert.deepEqual([b.name, b.canTell, b.managerTab], ['todas as sessões', false, '']);
@@ -339,7 +341,7 @@ test('todas: o gerente vira conversa direta (sem cartão), o cartão de aba fech
   const gc = c.working.find((x) => x.title === 'g');
   assert.deepEqual([gc.key, gc.acts.detail, gc.acts.message, gc.color === 0xff8b8b8b], ['@g', 'focus:g', 'message:@g', false]);
   assert.deepEqual(c.needs_you.map((x) => [x.title, x.closed]), [['gone', true]]);
-  assert.deepEqual(c.done.map((x) => [x.title, x.age]), [['usada', '']]);
+  assert.deepEqual(c.done.map((x) => [x.title, x.age]), [['nova', ''], ['usada', '']]);
   assert.equal(managers(l, sessions, ALL)[0].waiting, '1');
 });
 

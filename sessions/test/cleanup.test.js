@@ -71,7 +71,7 @@ test('o modal mostra os grupos, o que está marcado e o botão com a contagem', 
   let v = cleanup.view(list, picked, '1d');
   assert.deepEqual(v.idles.map((i) => [i.label, i.active]), [['6 h', false], ['1 dia', true], ['3 dias', false], ['7 dias', false]]);
   assert.deepEqual(v.groups.map((g) => [g.title, g.checked, g.items.map((c) => c.checked)]), [['Cartão feito · 1', true, [true]], ['Sem cartão · 1', true, [true]], ['Cartão aberto · 1', false, [false]]]);
-  assert.deepEqual([v.summary, v.run, v.canRun], ['2 marcadas · fica 1 aberta', 'Fechar 2 e guardar no histórico', true]);
+  assert.deepEqual([v.summary, v.run, v.canRun], ['2 marcadas · fica 1 aberta', 'Fechar 2 e guardar nos relatórios', true]);
   v = cleanup.view(list, new Set(), '1d');
   assert.deepEqual([v.summary, v.run, v.canRun], ['0 marcadas · ficam 3 abertas', 'Nada marcado', false]);
   assert.equal(cleanup.view([], new Set()).isEmpty, true);

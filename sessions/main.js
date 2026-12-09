@@ -14,7 +14,11 @@ const { deliver, flushPending, dropPending, handOver, answeredInTab, copy, PENDI
 const { replies, cwdOf } = require('./lib/replies');
 const doctor = require('./lib/doctor');
 const relay = require('./lib/relay');
-const history = require('./lib/history');
+const reports = require('./lib/reports');
+const reportView = require('./lib/report-view');
+const { ReportStore } = require('./lib/report-store');
+const { Reporter } = require('./lib/reporter');
+const { facts } = require('./lib/facts');
 const closer = require('./lib/closer');
 const cleanup = require('./lib/cleanup');
 const autocard = require('./lib/autocard');
@@ -28,7 +32,7 @@ const MANAGER_BRIEF = [
   'Você é um gerente de sessões na Maestria. Divida o trabalho e delegue: abra uma sessão por frente com sessions_open',
   '(cada pedido se sustenta sozinho, a sessão nova não sabe nada desta conversa), acompanhe pelos avisos [sessions] (sessions_list, que já vem enxuto, só quando precisar; all: true lista tudo)',
   'e mande instruções com sessions_send (tabIds manda o mesmo texto a várias). As sessões que você abre ganham a sua cor. No cartão, o headline é uma frase curta; a pergunta vai só em action.text. Não faça o trabalho pesado você mesmo:',
-  'coordene, junte os resultados e reporte. Um cartão só vai para done quando não sobra nada: PR mergeado ou em produção e tarefa fechada; push feito esperando PR ou merge é needs_you. O cartão done fecha a aba da sessão sozinho quando ela para (fica no histórico do painel, com retomar; depois disso você não fala mais com ela, só o usuário a retoma); passe keepOpen: true só quando o usuário ainda precisa da aba. Mandar mais trabalho com sessions_send desarma o fechamento até o próximo done. Uma sessão que terminou sem nada para mostrar você fecha com sessions_close. Quando citar um cartão ou o painel, cole o link maestria:// que o sessions_card devolve, sozinho na linha: clicado, ele abre o cartão. Uma sessão que para sem pergunta nem PR novo tem o cartão atualizado pelo plugin (cardAuto) e não te avisa. Você recebe um aviso [sessions] só quando uma sessão pede ação (terminou com uma pergunta, citou um PR novo, deu erro, encerrou ou hibernou no meio do turno, ou o usuário fechou a aba), no máximo um a cada 5 min e já com tabId, estado, cartão, resposta, de quem é a vez e PRs. O aviso basta para agir: atualize o cartão de cada sessão com sessions_card e responda ao usuário uma linha por sessão, com o estado real, o que falta e de quem é a vez. Só chame sessions_list ou leia o transcript quando uma entrada estiver ambígua ou cortada demais para decidir; um aviso sem mudança para o usuário se responde numa linha curta. O que o usuário escreveu direto numa sessão e as sessões esperando na aba vão no fim do aviso; sem aviso, aparecem nos events do próximo sessions_list. Nunca diga que algo está pronto sem ter conferido. O pedido do usuário chega na próxima mensagem.',
+  'coordene, junte os resultados e reporte. Um cartão só vai para done quando não sobra nada: PR mergeado ou em produção e tarefa fechada; push feito esperando PR ou merge é needs_you. O cartão done fecha a aba da sessão sozinho quando ela para (fica nos relatórios do painel, com retomar; depois disso você não fala mais com ela, só o usuário a retoma); passe keepOpen: true só quando o usuário ainda precisa da aba. Mandar mais trabalho com sessions_send desarma o fechamento até o próximo done. Uma sessão que terminou sem nada para mostrar você fecha com sessions_close. Quando citar um cartão ou o painel, cole o link maestria:// que o sessions_card devolve, sozinho na linha: clicado, ele abre o cartão. Uma sessão que para sem pergunta nem PR novo tem o cartão atualizado pelo plugin (cardAuto) e não te avisa. Você recebe um aviso [sessions] só quando uma sessão pede ação (terminou com uma pergunta, citou um PR novo, deu erro, encerrou ou hibernou no meio do turno, ou o usuário fechou a aba), no máximo um a cada 5 min e já com tabId, estado, cartão, resposta, de quem é a vez e PRs. O aviso basta para agir: atualize o cartão de cada sessão com sessions_card e responda ao usuário uma linha por sessão, com o estado real, o que falta e de quem é a vez. Só chame sessions_list ou leia o transcript quando uma entrada estiver ambígua ou cortada demais para decidir; um aviso sem mudança para o usuário se responde numa linha curta. O que o usuário escreveu direto numa sessão e as sessões esperando na aba vão no fim do aviso; sem aviso, aparecem nos events do próximo sessions_list. Nunca diga que algo está pronto sem ter conferido. O pedido do usuário chega na próxima mensagem.',
 ].join(' ');
 
 const state = {
@@ -43,7 +47,7 @@ const state = {
   probed: false,
   modal: null,
   live: {},
-  ui: { picked: {}, rejecting: {}, clears: {}, open: {}, writing: {}, images: {}, unfolded: {}, unfoldedStale: {}, showOld: false, showStale: false, staleMs: 0, history: null, playing: null, focus: null, expanded: null },
+  ui: { picked: {}, rejecting: {}, clears: {}, open: {}, writing: {}, images: {}, unfolded: {}, unfoldedStale: {}, showStale: false, showRested: false, staleMs: 0, reportDay: null, reportsToday: 0, playing: null, focus: null, expanded: null },
   title: undefined,
   doctor: false,
   sent: new relay.Sent(),
@@ -51,7 +55,6 @@ const state = {
   permitting: new Map(),
   pre: new Map(),
   lastSessions: [],
-  missing: new Map(),
   closeFailed: new Map(),
   cleanup: null,
   flushing: false,
@@ -63,6 +66,7 @@ const state = {
   compacted: new Map(),
   ciAsked: new Map(),
   polling: false,
+  reporter: null,
 };
 const PANEL = 'painel';
 const LEGACY_PANEL = 'painel:';
@@ -74,16 +78,6 @@ const ARCHIVE_IDLE = '3d';
 /** Esta subida do plugin: uma resposta pendente de antes do reinício vai pro gerente, não pra aba. */
 const BOOT = `${process.pid}-${Date.now()}`;
 const LIBRARY = fs.readFileSync(path.join(__dirname, 'ui', 'panel.rfwtxt'), 'utf8');
-
-/** O que a sessão está fazendo agora, a partir do último PreToolUse. */
-function liveLine(payload) {
-  const name = (payload && payload.tool_name) || '';
-  const input = (payload && payload.tool_input) || {};
-  if (input.description) return String(input.description);
-  if (input.file_path) return `${name} ${path.basename(String(input.file_path))}`;
-  if (name === 'Bash' && input.command) return String(input.command).split('\n')[0].slice(0, 100);
-  return name;
-}
 
 /** O mx.request, guardando o que o plugin escreve numa aba (e o primeiro prompt de uma sessão que ele abre): isso não é você digitando direto nela. */
 async function request(method, params) {
@@ -98,6 +92,7 @@ const withLive = (sessions) =>
   sessions.map((s) => (state.live[s.id] ? { ...s, activity: { ...(s.activity || {}), lastTool: state.live[s.id] } } : s));
 const readReply = replies(os.homedir());
 const readUsage = usage.reader(readReply.file);
+const readTotal = usage.totals(readReply.file);
 const setting = (id, fallback) => (state.settings[id] === undefined ? fallback : state.settings[id]);
 
 /** Takes the settings in: the hours after which a waiting card leaves the red count. */
@@ -181,20 +176,29 @@ function sendOnce(memo, wrong, value, send) {
   return Promise.all(fresh.map(send));
 }
 
-/** Uma aba que sumiu só entra no histórico se continuar sumida na leitura seguinte: lista falha ou a Maestria saindo não contam. */
+/** Conversations that ended since the last look go to the reports; a tab missing from one read is confirmed on the next. */
 const CONFIRM_MS = 2000;
-function closedByYou(sessions) {
-  const ids = new Set(sessions.map((s) => s.id));
-  const confirmed = [...state.missing.values()].filter((s) => !ids.has(s.id));
-  state.missing = new Map(history.vanished(state.links, state.lastSessions, sessions).map((s) => [s.id, s]));
-  if (state.missing.size) setTimeout(schedule, CONFIRM_MS);
-  for (const s of confirmed) {
-    const key = state.links.byTab(s.id);
-    history.record(state.links, { key, session: { ...s, reply: s.reply || (s.sessionId ? readReply(s.sessionId, s.cwd) : null) }, by: 'você, na aba' });
-    if (key) relay.queue(state.links, key, { kind: 'closed' });
+function observeEnds(sessions) {
+  if (!state.reporter) return [];
+  const ended = state.reporter.observe(sessions);
+  for (const e of ended) {
+    closer.disarm(state.links, e.key);
+    if (e.closed && e.key) relay.queue(state.links, e.key, { kind: 'closed' });
   }
-  return confirmed;
+  if (state.reporter.missing.size) setTimeout(schedule, CONFIRM_MS);
+  return ended;
 }
+
+/** Writes the report of the tab [session] closed on purpose by [by]; undo with state.reporter.undo when the close fails. */
+function endTab(session, by) {
+  const key = state.links.byTab(session.id);
+  const reply = session.reply || (session.sessionId ? readReply(session.sessionId, session.cwd) : null);
+  const h = state.reporter.close({ ...session, reply }, by);
+  closer.disarm(state.links, key);
+  return { ...h, key, name: h.line.name || bare(session.title) };
+}
+
+const summaryOf = (line) => line.note || `${reports.outcomeText(line)}${line.lastReply ? `. Última resposta: “${line.lastReply}”` : ''}`;
 
 /** Fecha as abas dos cartões feitos que já pararam; uma notificação só por rodada. Uma aba que não fechou espera um tempo e avisa. */
 const RETRY_MS = 10 * 60 * 1000;
@@ -203,11 +207,11 @@ async function closeDone(sessions) {
   const now = Date.now();
   for (const { key, session, by } of closer.due(state.links, sessions)) {
     if (now - (state.closeFailed.get(session.id) || 0) < RETRY_MS) continue;
-    const h = history.record(state.links, { key, session: { ...session, reply: session.reply || (session.sessionId ? readReply(session.sessionId, session.cwd) : null) }, by });
+    const h = endTab(session, by);
     try {
       await mx.request('session.close', { tabId: session.id });
     } catch (e) {
-      history.forget(state.links, h.id);
+      state.reporter.undo(h);
       const n = state.links.nodes[key];
       if (n && n.card && n.card.state === 'done') n.card = { ...n.card, closeFor: session.sessionId };
       state.closeFailed.set(session.id, now);
@@ -215,7 +219,7 @@ async function closeDone(sessions) {
       continue;
     }
     relay.forget(state.links, key);
-    closed.push({ name: h.name, what: history.whatOf(h) });
+    closed.push({ name: h.name, what: summaryOf(h.line) });
   }
   if (closed.length) await mx.request('window.notify', closer.notice(closed)).catch(() => mx.request('window.showBanner', { text: closer.notice(closed).title }).catch(() => {}));
   return closed.length > 0;
@@ -293,14 +297,13 @@ async function runCleanup() {
   for (const s of sessions.filter((x) => still.has(x.id))) {
     const key = state.links.byTab(s.id);
     const was = key && state.links.nodes[key].card;
-    const reply = s.reply || readReply(s.sessionId, s.cwd);
-    const h = history.record(state.links, { key, session: { ...s, reply }, by: 'você, na limpeza' });
+    const h = endTab(s, 'você, na limpeza');
     try {
       await mx.request('session.close', { tabId: s.id });
       if (key) relay.queue(state.links, key, { kind: 'closed', text: 'na limpeza' });
       closed++;
     } catch (e) {
-      history.forget(state.links, h.id);
+      state.reporter.undo(h);
       const n = key && state.links.nodes[key];
       if (n && was && was.closeFor && n.card) n.card = { ...n.card, closeFor: was.closeFor };
       failed++;
@@ -311,7 +314,7 @@ async function runCleanup() {
   const skipped = picked.size - still.size;
   const text = !closed && !failed
     ? 'nada foi fechado: as marcadas acordaram, mudaram ou já fecharam'
-    : `${closed} ${closed === 1 ? 'aba fechada e guardada' : 'abas fechadas e guardadas'} no histórico${failed ? `; ${failed} não fecharam` : ''}${skipped ? `; ${skipped} mudaram e ficaram` : ''}`;
+    : `${closed} ${closed === 1 ? 'aba fechada e guardada' : 'abas fechadas e guardadas'} nos relatórios${failed ? `; ${failed} não fecharam` : ''}${skipped ? `; ${skipped} mudaram e ficaram` : ''}`;
   return mx.request('window.showBanner', { text }).catch(() => {});
 }
 
@@ -321,7 +324,7 @@ function deliverPending(sessions) {
   if (state.flushing || Date.now() < state.flushAfter) return;
   if (!Object.values(state.links.nodes).some((n) => n.pending && n.pending.length)) return;
   state.flushing = true;
-  const closed = (tabId) => state.links.history.some((h) => h.tabId === tabId);
+  const closed = (tabId) => Boolean(state.reporter && state.reporter.endedTab(tabId));
   flushPending({ ...wakeIo, links: state.links, sessions, boot: BOOT, closed })
     .then(async (out) => {
       if (!out.length) return;
@@ -355,7 +358,8 @@ async function compactIdle(sessions) {
 
 async function refresh() {
   const sessions = await listSessions();
-  const gone = closedByYou(sessions);
+  const gone = observeEnds(sessions);
+  state.ui.reportsToday = state.reporter ? state.reporter.todayCount() : 0;
   state.lastSessions = sessions;
   state.ui.parked = cleanup.candidates(state.links, sessions, { touched: (s) => readReply.touched(s.sessionId, s.cwd) }).length;
   state.ui.archivable = archivable(sessions).length;
@@ -413,7 +417,7 @@ function panelOf(sessions) {
   p.data.menu = boss ? manager.menu(state.current, { open: sessions.some((s) => s.id === boss.tabId && isOpen(s)) }) : [];
   p.data.hasMenu = p.data.menu.length > 0;
   if (state.ui.expanded && !state.ui.expanded.startsWith('tell:') && !p.data.editor.show) state.ui.expanded = null;
-  p.data.history = history.view(state.links, state.current, state.ui.history);
+  p.data.reports = reportView.view(state.reporter.store, { day: state.ui.reportDay, current: state.current });
   return p;
 }
 
@@ -439,6 +443,7 @@ async function adopt(sessions) {
   } catch {}
   for (const key of [state.current, ...keys.filter((k) => k !== state.current)].filter((k) => k && k !== ALL)) {
     const p = panel(state.links, key, sessions, LIBRARY, state.ui);
+    p.data.reports = reportView.view(state.reporter.store, { current: key });
     const r = await mx.request('view.update', { viewId: LEGACY_PANEL + key, ...p }).catch(() => ({ open: false }));
     if (!r || r.open === false) continue;
     await mx.request('view.close', { viewId: LEGACY_PANEL + key }).catch(() => {});
@@ -555,6 +560,7 @@ const ctx = ({ tabId, cwd }) => ({
   isDir,
   dataDir: state.dataDir,
   links: state.links,
+  report: { close: endTab, undo: (h) => state.reporter.undo(h), summary: summaryOf },
   sent: state.sent,
   save,
   showPanel,
@@ -566,8 +572,39 @@ mx.onRequest('initialize', (params) => {
   applySettings(params.settings);
   state.file = path.join(state.dataDir || path.join(os.homedir(), '.maestria-rs', 'plugin-data', 'maestria.sessions'), 'links.json');
   load();
+  startReports();
   return {};
 });
+
+/** The machine's boot time, from /proc/stat (null where there is none). */
+function bootTime() {
+  try {
+    const m = fs.readFileSync('/proc/stat', 'utf8').match(/^btime (\d+)$/m);
+    return m ? Number(m[1]) * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Opens the reports: moves the old links.history into the day files once, then ends what died in a reboot. */
+function startReports() {
+  state.reporter = new Reporter({
+    store: new ReportStore(path.join(path.dirname(state.file), 'reports'), (e) => mx.log('reports: day file not saved:', e.message)),
+    links: () => state.links,
+    readReply,
+    tokens: readTotal,
+    facts: facts({ exec }),
+    btime: bootTime,
+    changed: schedule,
+    log: (...a) => mx.log(...a),
+  });
+  try {
+    if (state.reporter.migrate()) writeLinks();
+    state.reporter.sweepReboot();
+  } catch (e) {
+    mx.log('reports:', e.message);
+  }
+}
 
 mx.onNotification('settings.changed', ({ settings }) => {
   applySettings(settings);
@@ -581,12 +618,7 @@ mx.onRequest('command.invoke', ({ command, context }) => {
   return null;
 });
 
-/** SessionEnd por sinal (aba fechada, queda) não encerra o turno: é o que mostra que a sessão parou no meio. */
-const CLEAN_END = new Set(['clear', 'resume', 'logout', 'prompt_input_exit']);
-/** Ferramenta rodando é turno rodando: volta o busy que o settle tirou (o auto-compact põe a aba em "ready" no meio do turno). */
-const IN_TURN = new Set(['UserPromptSubmit', 'PreToolUse', 'PostToolUse']);
-const turnEnded = (name, p) =>
-  name === 'Stop' || name === 'StopFailure' || (name === 'PostToolUseFailure' && Boolean(p.is_interrupt)) || (name === 'SessionEnd' && CLEAN_END.has(p.reason));
+const { IN_TURN, turnEnded } = reports;
 
 function setBusy(node, busy) {
   if (Boolean(node.busy) === busy) return false;
@@ -708,10 +740,11 @@ async function flushRelays(sessions) {
 
 mx.onNotification('event', ({ type, tabId, name, payload }) => {
   if (type === 'hook' && tabId) {
-    if (name === 'PreToolUse') state.live[tabId] = liveLine(payload);
+    if (name === 'PreToolUse') state.live[tabId] = reports.toolLine(payload);
     else if (name === 'Stop' || name === 'SessionEnd') delete state.live[tabId];
     if (name === 'Stop') for (const ms of SUGGESTION_WAIT) setTimeout(schedule, ms);
     state.asking.hook(tabId, name, payload);
+    if (state.reporter) state.reporter.hook(name, payload, state.lastSessions.find((s) => s.id === tabId) || null);
     relayHook(name, tabId, payload);
   }
   if (type === 'sidebar.shown' || type === 'hook' || String(type).startsWith('session.')) schedule();
@@ -836,13 +869,15 @@ async function reopenConversation({ name, color, manager, sessionId, cwd: was })
     if (r && r.tabId) await mx.request('session.close', { tabId: r.tabId }).catch(() => {});
     throw new Error('esta Maestria ainda não retoma conversas por plugin; atualize a Maestria');
   }
+  if (state.reporter && state.reporter.markResumed(sessionId)) schedule();
   return { tabId: r.tabId, cwd };
 }
 
-/** Retomar uma linha do histórico: pelo nó, se ele ainda é dessa conversa; senão, uma aba solta. */
-async function reopen(id) {
-  const h = state.links.history.find((x) => x.id === id);
-  if (!h) return null;
+/** Resumes a report line: through its node when the node still holds that conversation, otherwise as a loose tab. */
+async function reopen(day, id) {
+  const line = day && id ? state.reporter.store.find(day, id) : null;
+  if (!line || !line.sessionId) return null;
+  const h = { ...line, manager: line.isManager };
   const n = h.key && state.links.nodes[h.key];
   if (n && n.sessionId === h.sessionId) return resume(h.key);
   const open = (await listSessions()).find((s) => s.sessionId === h.sessionId && isOpen(s));
@@ -857,22 +892,22 @@ async function reopen(id) {
   return null;
 }
 
-/** "Fechar a aba" num cartão feito: guarda no histórico e fecha. */
+/** "Fechar a aba" on a card: writes the report and closes. */
 async function closeTab(key) {
   const tabId = key.startsWith('@') ? key.slice(1) : state.links.nodes[key] && state.links.nodes[key].tabId;
   const s = tabId && (await listSessions()).find((x) => x.id === tabId && isOpen(x));
   if (!s) return null;
   if (!closable(s)) throw new Error(`"${bare(s.title)}" está ${behindOf(s) ? behind(s) : s.statusLabel || s.status}; espere o turno acabar`);
-  const h = history.record(state.links, { key: state.links.byTab(s.id), session: { ...s, reply: s.reply || readReply(s.sessionId, s.cwd) }, by: 'você, no painel' });
+  const h = endTab(s, 'você, no painel');
   try {
     await mx.request('session.close', { tabId: s.id });
   } catch (e) {
-    history.forget(state.links, h.id);
+    state.reporter.undo(h);
     throw e;
   }
   if (h.key) relay.queue(state.links, h.key, { kind: 'closed', text: 'no painel' });
   save();
-  return mx.request('window.showBanner', { text: `fechada e guardada no histórico: ${h.name}` }).catch(() => {});
+  return mx.request('window.showBanner', { text: `fechada e guardada nos relatórios: ${h.name}` }).catch(() => {});
 }
 
 /** Manda [text] direto pro gerente do painel [key]. */
@@ -1079,16 +1114,16 @@ async function onAction(act, values) {
   if (verb === 'resume') return resume(a);
   if (verb === 'wake') return wakeCard(a);
   if (verb === 'archive') return archive();
-  if (verb === 'reopen') return reopen(a);
+  if (verb === 'reopen') return reopen(a, b);
   if (verb === 'close') return closeTab(a);
-  if (verb === 'hpr') {
-    const h = links.history.find((x) => x.id === a);
-    const pr = h && h.prs[Number(b)];
+  if (verb === 'rpr') {
+    const line = state.reporter.store.find(a, b);
+    const pr = line && line.prs[Number(more[0])];
     return pr ? mx.request('window.openUrl', { url: pr.url }) : null;
   }
-  if (verb === 'history') {
-    state.ui.history = a || (state.ui.history ? null : 'today');
-    if (b === 'show') return showPanel(ALL, 'raise');
+  if (verb === 'reports') return onReports(a, b);
+  if (verb === 'rested') {
+    state.ui.showRested = !state.ui.showRested;
     return schedule();
   }
   if (verb === 'doctor') return openDoctor();
@@ -1101,10 +1136,6 @@ async function onAction(act, values) {
   }
   if (verb === 'panel') return showPanel(a, 'raise');
   if (verb === 'switch') return showPanel(a, 'switch');
-  if (verb === 'older') {
-    state.ui.showOld = !state.ui.showOld;
-    return schedule();
-  }
   if (verb === 'fold') {
     state.ui.unfolded[a] = !state.ui.unfolded[a];
     return schedule();
@@ -1152,6 +1183,26 @@ async function onAction(act, values) {
   return null;
 }
 
+/** The day the Relatórios lane shows: the previous or next day, today, or one picked from the days that have a report. */
+async function onReports(verb, extra) {
+  const today = reports.dayOf(Date.now());
+  const shown = state.ui.reportDay || today;
+  let day = shown;
+  if (verb === 'prev') day = reports.shiftDay(shown, -1);
+  else if (verb === 'next') day = reports.shiftDay(shown, 1);
+  else if (verb === 'today') day = today;
+  else if (verb === 'pick') {
+    const items = reportView.pickItems(state.reporter.store);
+    if (!items.length) return mx.request('window.showBanner', { text: 'nenhum relatório ainda' }).catch(() => {});
+    const picked = await mx.request('window.pick', { title: 'relatórios: escolher o dia', items });
+    if (!picked) return null;
+    day = String(picked);
+  }
+  state.ui.reportDay = day >= today ? null : day;
+  if (extra === 'show') return showPanel(ALL, 'raise');
+  return schedule();
+}
+
 /** Renames the manager [key]: the node and, if open, its tab (with the color mark). */
 async function renameManager(key) {
   const n = state.links.nodes[key];
@@ -1172,7 +1223,7 @@ async function release(s) {
   await mx.request('session.tint', { tabId: s.id, tint: null }).catch(() => {});
 }
 
-/** "Remover o gerente": after the confirmation, closes the tree to the history (what is busy stays open, released) or releases it all. */
+/** "Remover o gerente": after the confirmation, closes the tree to the reports (what is busy stays open, released) or releases it all. */
 async function removeManager(key) {
   const busy = (p) => p.release.some((x) => x.key === key);
   if (!state.links.nodes[key]) return null;
@@ -1185,7 +1236,7 @@ async function removeManager(key) {
   if (busy(p)) throw new Error(`o gerente ${name} voltou a trabalhar; nada foi removido`);
   const loose = choice === 'release' ? [...p.close, ...p.release] : [...p.release];
   const closing = choice === 'close'
-    ? p.close.map(({ key: k, session: s }) => ({ s, h: history.record(state.links, { key: k, session: { ...s, reply: s.reply || (s.sessionId ? readReply(s.sessionId, s.cwd) : null) }, by: 'você, removendo o gerente' }) }))
+    ? p.close.map(({ session: s }) => ({ s, h: endTab(s, 'você, removendo o gerente') }))
     : [];
   manager.drop(state.links, key);
   if (state.current === key) state.current = ALL;
@@ -1196,7 +1247,7 @@ async function removeManager(key) {
       await mx.request('session.close', { tabId: s.id });
       closed++;
     } catch (e) {
-      history.forget(state.links, h.id);
+      state.reporter.undo(h);
       loose.push({ session: s });
       mx.log('remove manager: close failed', s.id, e.message);
     }
@@ -1204,7 +1255,7 @@ async function removeManager(key) {
   if (closing.length) save();
   for (const { session: s } of loose) await release(s);
   const text = choice === 'close'
-    ? `gerente ${name} removido: ${closed} ${closed === 1 ? 'aba fechada e guardada' : 'abas fechadas e guardadas'} no histórico${loose.length ? `; ${loose.length} ${loose.length === 1 ? 'ficou aberta' : 'ficaram abertas'}, fora da árvore` : ''}`
+    ? `gerente ${name} removido: ${closed} ${closed === 1 ? 'aba fechada e guardada' : 'abas fechadas e guardadas'} nos relatórios${loose.length ? `; ${loose.length} ${loose.length === 1 ? 'ficou aberta' : 'ficaram abertas'}, fora da árvore` : ''}`
     : `gerente ${name} removido: ${loose.length} ${loose.length === 1 ? 'aba solta' : 'abas soltas'} da árvore`;
   return mx.request('window.showBanner', { text }).catch(() => {});
 }

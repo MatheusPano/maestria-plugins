@@ -7,6 +7,24 @@ const os = require('os');
 const path = require('path');
 const tools = require('../lib/tools');
 const { Links } = require('../lib/links');
+const { Reporter } = require('../lib/reporter');
+const { ReportStore } = require('../lib/report-store');
+const { outcomeText } = require('../lib/reports');
+
+/** The report side of the context, as main.js wires it, on a store in a temporary folder. */
+function reportOf(links) {
+  const reporter = new Reporter({ store: new ReportStore(fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-tools-'))), links: () => links });
+  return {
+    reporter,
+    close: (s, by) => {
+      const h = reporter.close(s, by);
+      return { ...h, name: h.line.name };
+    },
+    undo: (h) => reporter.undo(h),
+    summary: outcomeText,
+    lines: () => reporter.store.readDay(reporter.store.days()[0] || 'none'),
+  };
+}
 
 function makeCtx(over = {}) {
   const calls = [];
@@ -30,6 +48,7 @@ function makeCtx(over = {}) {
     log: () => {},
     ...over,
   };
+  if (!ctx.report) ctx.report = reportOf(ctx.links);
   return ctx;
 }
 
@@ -324,14 +343,14 @@ test('sessions_close fecha só uma sessão da sua árvore que terminou o turno',
     assert.match(r.content[0].text, re);
   }
   assert.deepEqual(closed(), ['pronta', 'dorme']);
-  assert.deepEqual(ctx.links.history.map((h) => [h.tabId, h.by]), [['dorme', 'gerente gerente'], ['pronta', 'gerente gerente']]);
+  assert.deepEqual(ctx.report.lines().map((l) => [l.tabId, l.by, l.outcome]).sort(), [['dorme', 'gerente gerente', 'closed'], ['pronta', 'gerente gerente', 'closed']]);
   assert.deepEqual(ctx.calls.filter((c) => c.method === 'window.notify').map((c) => c.params), [
-    { title: 'Sessão fechada pelo gerente', body: 'pronta: Sem cartão nem resposta.' },
-    { title: 'Sessão fechada pelo gerente', body: 'dorme: Sem cartão nem resposta.' },
+    { title: 'Sessão fechada pelo gerente', body: 'p: encerrada pelo gerente' },
+    { title: 'Sessão fechada pelo gerente', body: 'd: encerrada pelo gerente' },
   ]);
 });
 
-test('sessions_close que falha não deixa registro no histórico', async () => {
+test('a failed sessions_close leaves no report line', async () => {
   const sessions = [{ id: 'me', kind: 'claude', title: 'g' }, { id: 'w', kind: 'claude', title: 'w', status: 'idle' }];
   const ctx = makeCtx({ sessions });
   const me = ctx.links.add({ tabId: 'me', name: 'g', manager: true });
@@ -343,7 +362,7 @@ test('sessions_close que falha não deixa registro no histórico', async () => {
   };
   const r = await tools.handle('sessions_close', { tabId: 'w' }, ctx);
   assert.equal(r.isError, true);
-  assert.deepEqual(ctx.links.history, []);
+  assert.deepEqual(ctx.report.lines(), []);
 });
 
 test('sessions_card recusa a própria aba e uma aba da árvore de outro gerente, sem mexer na árvore', async () => {
