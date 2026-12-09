@@ -1,8 +1,8 @@
 {
   "id": "maestria.sessions",
   "name": "Sessions",
-  "version": "2.0.0",
-  "description": "Gerentes de sessões na Maestria: um claude gerente abre e conduz outras sessões como ferramenta, e as sessões dele herdam a cor do gerente no nome da aba, com [G] no gerente e [S] nas sessões dele (\"▲ [G] tarefas\", \"▲ [S] LMS banner\"). O estado sai só de fatos (hooks, lista de abas, git, gh, Wiboor), nunca do modelo: o gerente não escreve cartão e só acorda quando você escreve para ele ou quando uma sessão dele pergunta com sessions_ask_manager. O painel mostra todas as conversas em Rodando e Sua vez, com o motivo (pergunta ou permissão na aba, interrompida, erro, PR da própria sessão para revisar ou mergear, a resposta termina em pergunta, terminou o turno), o que você pediu, o que ela respondeu, branch, commits e PRs. Uma conversa que concluiu por fato (task finalizada no Wiboor, ou os PRs dela mergeados) e está parada fora da tela fecha a aba sozinha e vira linha dos Relatórios, um dia por vez, com o resultado tirado de fatos e retomar. A lateral mostra a árvore de gerentes e quem espera você, fecha as abas paradas num clique e aponta no diagnóstico gerente fechado com sessões abertas, conversa sem hooks e arquivos soltos.",
+  "version": "2.1.0",
+  "description": "Gerentes de sessões na Maestria: um claude gerente abre e conduz outras sessões como ferramenta, e as sessões dele herdam a cor do gerente no nome da aba, com [G] no gerente e [S] nas sessões dele (\"▲ [G] tarefas\", \"▲ [S] LMS banner\"). O estado sai só de fatos (hooks, lista de abas, git, gh, Wiboor), nunca do modelo: o gerente não escreve cartão e só acorda quando você escreve para ele ou quando uma sessão dele pergunta com sessions_ask_manager. O painel mostra todas as conversas em Rodando e Sua vez, com o motivo (pergunta ou permissão na aba, interrompida, erro, PR da própria sessão para revisar ou mergear, a resposta termina em pergunta, terminou o turno), o que você pediu, o que ela respondeu, branch, commits e PRs. Uma conversa que concluiu por fato (task finalizada no Wiboor, ou os PRs dela mergeados) e está parada fora da tela fecha a aba sozinha e vira linha dos Relatórios, um dia por vez, com o resultado tirado de fatos e retomar. A lateral mostra cada gerente com as sessões dele, cada linha com o estado e o motivo (\"Sua vez · PR #149\"): Sua vez primeiro, depois Rodando, e as paradas dobradas. \"Fechar abas paradas\" usa um critério só, Sua vez há mais de N dias (1, 3 ou 7), e grava \"encerrada por você\" nos relatórios. O diagnóstico aponta gerente fechado com sessões abertas, conversa sem hooks, conversa viva cujos hooks calaram há mais de 10 min e arquivos soltos.",
   "icon": "icons/sessions.svg",
   "author": "William",
   "maestria": 1,
@@ -192,6 +192,27 @@
         "default": 24,
         "title": "sessão esperando você vira parada depois de (horas)",
         "description": "uma sessão que espera você há mais que isto sai da contagem vermelha e vai para o grupo \"paradas\", dobrado, na lateral e no painel. 0 desliga."
+      },
+      {
+        "id": "closeAfter",
+        "type": "select",
+        "default": "3",
+        "options": [
+          {
+            "value": "1",
+            "label": "1 dia"
+          },
+          {
+            "value": "3",
+            "label": "3 dias"
+          },
+          {
+            "value": "7",
+            "label": "7 dias"
+          }
+        ],
+        "title": "fechar abas paradas: Sua vez há mais de",
+        "description": "o critério único de \"fechar abas paradas\" (na lateral, no painel e no menu do gerente): as abas que esperam você há mais que isto. Todas vêm marcadas, menos as de motivo vermelho."
       }
     ],
     "commands": [

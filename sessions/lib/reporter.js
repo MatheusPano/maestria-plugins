@@ -264,8 +264,11 @@ class Reporter {
     return { line: this.finish(d, { ...reports.deathOf(d, this.btime()), end: Math.max(d.seenAt || 0, d.lastEventAt || 0) || now }), closed: false, key: d.key };
   }
 
-  /** Closes the conversation of [session] on purpose (panel, manager, cleanup); [undo] puts it back if the tab did not close. */
-  close(session, by) {
+  /**
+   * Closes the conversation of [session] on purpose (panel, manager, cleanup); [undo] puts it back if the tab did not close.
+   * With [closed], the line says "encerrada por você" unless the facts say it concluded.
+   */
+  close(session, by, { closed = false } = {}) {
     const links = this.links();
     const key = session.id ? links.byTab(session.id) : null;
     const node = key ? links.nodes[key] : null;
@@ -281,7 +284,8 @@ class Reporter {
     const d = (sessionId && this.drafts[sessionId]) || reports.draftOf({ sessionId }, startOf(session, this.now()));
     this.sync(d, { ...session, title: session.title || (node && node.name), cwd: session.cwd || (node && node.cwd) });
     this.takeReply(d, session.reply);
-    const line = this.finish(d, { outcome: reports.closedOutcome(d), end: this.now(), by });
+    const outcome = reports.closedOutcome(d);
+    const line = this.finish(d, { outcome: closed && outcome !== 'done' ? 'closed' : outcome, end: this.now(), by });
     return { line, was };
   }
 

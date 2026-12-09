@@ -12,11 +12,7 @@ const PR = (n, state, ci = 'none') => ({ url: `https://github.com/o/r/pull/${n}`
 function setup() {
   const l = new Links({}, () => NOW);
   const g = l.add({ tabId: 'g', name: 'gerente', manager: true });
-  const kid = (tabId, card = null) => {
-    const k = l.add({ tabId, parent: g, name: tabId });
-    if (card) l.nodes[k].card = card;
-    return k;
-  };
+  const kid = (tabId) => l.add({ tabId, parent: g, name: tabId });
   return { l, g, kid };
 }
 
@@ -33,17 +29,14 @@ test('the panel sends the rfw library and the manager title, with two columns: S
   for (const c of p.data.cols) assert.doesNotMatch(c.title, /\?/);
 });
 
-test('the column comes from facts, not from the card the manager wrote', () => {
+test('the column comes from facts: the tab status and the hooks', () => {
   const { l, g, kid } = setup();
-  kid('a', { state: 'done', doneBecause: 'PR mergeado', headline: 'pronto' });
-  kid('b', { state: 'working', headline: 'rodando' });
-  kid('c', { state: 'needs_you', headline: 'decida', action: { kind: 'question', text: 'A ou B?', options: [] } });
+  for (const t of ['a', 'b', 'c']) kid(t);
   const sessions = [s('g'), s('a', { status: 'tool' }), s('b', { reply: { text: 'Feito.', at: min(2) } }), s('c', { status: 'tool' })];
   const c = cols(board(l, g, sessions, {}, NOW));
   assert.deepEqual([titles(c.yours), titles(c.running)], [['b'], ['a', 'c']]);
   const b = c.yours[0];
   assert.deepEqual([b.badge, b.reason, b.said, b.saidLabel], ['Sua vez', 'terminou o turno', 'Feito.', 'respondeu']);
-  assert.equal(JSON.stringify(c).includes('decida'), false, 'the card text is not on the board');
 });
 
 test('Sua vez: red reasons first, longest wait first; calm ones at the end, newest first, out of the red count', () => {
@@ -133,7 +126,7 @@ test('every open Claude conversation, under a manager or not; shells and ended t
 
 test('a closed tab of the tree is not on the board: its end is in the reports', () => {
   const { l, g, kid } = setup();
-  kid('gone', { state: 'needs_you', headline: 'aprova o deploy?' });
+  kid('gone');
   kid('live');
   const b = board(l, g, [s('g'), s('live', { status: 'tool' })], {}, NOW);
   assert.deepEqual([titles(cols(b).yours), titles(cols(b).running), b.total], [[], ['live'], '1 sessão']);

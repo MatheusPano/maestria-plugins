@@ -93,7 +93,7 @@ test('reconcile só pede pra salvar quando algo muda (ou o visto ficou velho), n
   assert.equal(l.reconcile([{ id: 't1', sessionId: 's1', cwd: '/r' }]), true);
 });
 
-test('the sidebar puts the red reasons first with the reason under the name, and folds the ones with nothing pending', () => {
+test('the sidebar row says the state and the reason; Sua vez red first, then the rest of Sua vez, then Rodando', () => {
   const now = 10 * 60000;
   const l = new Links({}, () => 0);
   const root = l.add({ tabId: 't1', name: 'gerente', manager: true });
@@ -108,21 +108,22 @@ test('the sidebar puts the red reasons first with the reason under the name, and
   ];
   let { blocks, badge } = sidebar(l, sessions, {}, now);
   let items = blocks[1].items;
-  assert.deepEqual(items.map((i) => [i.title, i.indent]), [['gerente', 0], ['TASK#2 pergunta', 1], ['trabalha', 1], ['1 sem pendência', 1]]);
-  assert.equal(items[0].subtitle, '1 precisa de você · 1 rodando · 1 sem pendência');
+  assert.deepEqual(items.map((i) => [i.title, i.indent]), [['gerente', 0], ['TASK#2 pergunta', 1], ['pronto', 1], ['trabalha', 1]]);
+  assert.equal(items[0].subtitle, '2 sua vez · 1 rodando');
+  assert.deepEqual([items[0].subtitleTone, items[0].meta], ['red', '1']);
   assert.equal(items[0].avatar.color, '#E5534B');
-  assert.deepEqual([items[1].subtitle, items[1].avatar.color, items[1].meta, items[1].metaTone], ['permissão na aba', 'red', '6 min', 'red']);
-  assert.deepEqual([items[2].subtitle, items[2].avatar.color], ['npm test', 'accent']);
+  assert.deepEqual([items[1].subtitle, items[1].avatar.color, items[1].meta, items[1].metaTone], ['Sua vez · permissão na aba', 'red', '6 min', 'red']);
+  assert.deepEqual([items[2].subtitle, items[2].avatar.color, items[2].metaTone], ['Sua vez · terminou o turno', 'yellow', undefined]);
+  assert.deepEqual([items[3].subtitle, items[3].avatar.color], ['Rodando · npm test', 'accent']);
   assert.equal(items[1].action, 'focus:t2');
-  assert.equal(items[3].action, `fold:${root}`);
   assert.equal(badge, '1');
   assert.equal(sidebar(l, [{ ...sessions[0], status: 'waitingPermission', needsYou: true }, ...sessions.slice(1)], {}, now).badge, '2', 'the manager waiting on you counts too');
-  sessions[2] = { ...sessions[2], status: 'idle', facts: { prs: [{ url: 'https://github.com/o/r/pull/9', state: 'OPEN', ci: 'running', own: true }], lastEventAt: 9 * 60000 } };
-  const pr = sidebar(l, sessions, {}, now).blocks[1].items.find((i) => i.title === 'trabalha');
-  assert.deepEqual([pr.subtitle, pr.meta, pr.avatar.color], ['revisar/mergear PR #9', '1 min', 'red']);
-  items = sidebar(l, sessions, { unfolded: { [root]: true } }, now).blocks[1].items;
-  assert.deepEqual(items.map((i) => i.title), ['gerente', 'trabalha', 'TASK#2 pergunta', 'pronto', 'esconder as sem pendência'], 'both red: tree order');
-  assert.equal(items[3].subtitle, 'terminou o turno');
+  sessions[2] = { ...sessions[2], status: 'idle', facts: { prs: [{ url: 'https://github.com/o/r/pull/149', state: 'OPEN', ci: 'running', own: true }], lastEventAt: 9 * 60000 } };
+  items = sidebar(l, sessions, {}, now).blocks[1].items;
+  const pr = items.find((i) => i.title === 'trabalha');
+  assert.deepEqual([pr.subtitle, pr.meta, pr.avatar.color], ['Sua vez · PR #149', '1 min', 'red']);
+  assert.deepEqual(items.map((i) => i.title), ['gerente', 'trabalha', 'TASK#2 pergunta', 'pronto'], 'both red: tree order, then the calm one');
+  assert.equal(items[0].subtitle, '3 sua vez');
   assert.equal(items.some((i) => /\?/.test(i.subtitle || '')), false);
 });
 
@@ -201,9 +202,9 @@ test('gerente com a aba fechada diz "fechada" e o clique retoma a conversa; sess
   const r = l.add({ tabId: 'velha', name: 'tarefas', manager: true });
   const kid = l.add({ tabId: 'k', parent: r, name: 'filha' });
   const gone = l.add({ tabId: 'sumiu', parent: r, name: 'fechou' });
-  const items = sidebar(l, [{ id: 'k', kind: 'claude', title: 'filha', status: 'tool' }], { unfolded: { [r]: true } }).blocks[1].items;
+  const items = sidebar(l, [{ id: 'k', kind: 'claude', title: 'filha', status: 'tool' }], { unfoldedStale: { [r]: true } }).blocks[1].items;
   const [boss, live, closed] = items;
-  assert.deepEqual([boss.title, boss.subtitle, boss.action, boss.menu[0].action], ['tarefas', 'fechada · 1 rodando · 1 sem pendência', `resume:${r}`, `resume:${r}`]);
+  assert.deepEqual([boss.title, boss.subtitle, boss.action, boss.menu[0].action], ['tarefas', 'fechada · 1 rodando · 1 parada', `resume:${r}`, `resume:${r}`]);
   assert.deepEqual([closed.title, closed.subtitle, closed.action, closed.menu.map((m) => m.action)], ['fechou', 'fechada · clique para retomar', `resume:${gone}`, [`resume:${gone}`, `forget:${gone}`]]);
   assert.equal(live.action, 'focus:k');
   assert.ok(kid);
