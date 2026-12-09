@@ -1,8 +1,8 @@
 {
   "id": "maestria.sessions",
   "name": "Sessions",
-  "version": "1.11.0",
-  "description": "Gerentes de sessões na Maestria: um claude gerente abre e conduz outras sessões como ferramenta, e as sessões dele herdam a cor do gerente no nome da aba, com [G] no gerente e [S] nas sessões dele (\"▲ [G] tarefas\", \"▲ [S] LMS banner\"). A aba da lateral mostra a árvore de gerentes e quem espera você. O painel mostra todas as conversas do Claude em duas colunas tiradas de fatos (hooks, lista de abas, gh, Wiboor), nunca do cartão do gerente: Rodando (turno aberto ou agentes e comandos em segundo plano, com a ferramenta de agora) e Sua vez, com o motivo — pergunta ou permissão na aba, interrompida (continuar), erro, PR aberto para revisar ou mergear com o CI, a resposta termina em pergunta, terminou o turno. Cada cartão traz o que você pediu, o motivo, o que a sessão respondeu, branch, commits e PRs, ir para a aba e responder; os quatro primeiros motivos contam no vermelho, e o que espera você há mais de um dia vai para um grupo \"paradas\" dobrado. Uma conversa que concluiu por fato (task finalizada no Wiboor, ou todos os PRs citados mergeados) e está parada, fora de foco e fora da tela fecha a aba sozinha, com notificação, e vira linha dos Relatórios: um dia por vez, cada conversa que terminou com o resultado tirado de fatos (concluiu, encerrada por você, parou sem concluir, interrompida, reboot ou crash), objetivo, última resposta, commits, PRs, task e retomar, gravados em reports/AAAA-MM-DD.json e .md na pasta de dados do plugin; depois de um reboot ou de uma queda do ptyd, as abas restauradas (campo restored do sessions.list) viram a linha da morte delas e voltam sozinhas sem prompt em lotes de 4; a linha \"paradas\" da lateral fecha num clique as abas hibernadas ou encerradas há muito tempo, o menu do gerente renomeia, fecha as paradas dele ou remove o gerente, e o diagnóstico da lateral aponta gerente fechado com sessões abertas, cartão parado, conversa sem hooks e arquivos soltos.",
+  "version": "2.0.0",
+  "description": "Gerentes de sessões na Maestria: um claude gerente abre e conduz outras sessões como ferramenta, e as sessões dele herdam a cor do gerente no nome da aba, com [G] no gerente e [S] nas sessões dele (\"▲ [G] tarefas\", \"▲ [S] LMS banner\"). O estado sai só de fatos (hooks, lista de abas, git, gh, Wiboor), nunca do modelo: o gerente não escreve cartão e só acorda quando você escreve para ele ou quando uma sessão dele pergunta com sessions_ask_manager. O painel mostra todas as conversas em Rodando e Sua vez, com o motivo (pergunta ou permissão na aba, interrompida, erro, PR da própria sessão para revisar ou mergear, a resposta termina em pergunta, terminou o turno), o que você pediu, o que ela respondeu, branch, commits e PRs. Uma conversa que concluiu por fato (task finalizada no Wiboor, ou os PRs dela mergeados) e está parada fora da tela fecha a aba sozinha e vira linha dos Relatórios, um dia por vez, com o resultado tirado de fatos e retomar. A lateral mostra a árvore de gerentes e quem espera você, fecha as abas paradas num clique e aponta no diagnóstico gerente fechado com sessões abertas, conversa sem hooks e arquivos soltos.",
   "icon": "icons/sessions.svg",
   "author": "William",
   "maestria": 1,
@@ -15,7 +15,8 @@
     "onTool:sessions_list",
     "onTool:sessions_send",
     "onTool:sessions_rename",
-    "onTool:sessions_card",
+    "onTool:sessions_close",
+    "onTool:sessions_ask_manager",
     "onCommand:gerente",
     "onSession"
   ],
@@ -60,7 +61,7 @@
       },
       {
         "name": "sessions_list",
-        "description": "List the live claude sessions under you, lean: tabId, title, status, branch (off trunk), lastMessage, cardState (as you wrote it), cardShows and cardFlag (interrupted) when the tab says otherwise, cardAuto (the headline the plugin wrote from the last reply) and unconfirmedSends (messages not taken as a prompt yet). Hibernated sessions are only counted; all: true lists every open tab with the full summary (mine: true, only the ones you opened). It also carries answers (what the user answered on your cards) and events (what happened that did not need you) since your last call. Not needed to answer a [sessions] notice: call it only when an entry is ambiguous.",
+        "description": "List the live claude sessions under you as compact JSON, each with what the board shows, deduced from facts (hooks, tab list, git, gh, Wiboor), never from a model: state (running or yours), reason when it is your turn ({code, text}: prompt, continue, error, pr, done, question, turn), since, asked (last prompt), replied (last reply), prs (url, state, ci; own: the session created it, a prompt to it cited it or its head is the session's branch, and only those drive the reason), task (number, state), branch, asksManager (a question it asked you that you have not answered with sessions_send) and unconfirmedSends. Hibernated sessions are only counted; all: true lists every open tab with the full summary (mine: true, only the ones you opened).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -78,13 +79,13 @@
       },
       {
         "name": "sessions_send",
-        "description": "Type a message into a Claude session (tabId), or the same message into several (tabIds: one result per tab), and submit it. Refused while that session waits on the user (permission or question); a hibernated one is woken first. delivered: true once the session took it as a prompt (intoRunningTurn: it was mid-turn and sees it at its next step); false: typed but not taken yet (sessions_list shows it under unconfirmedSends). A tabId from before a Maestria restart still works: tabIdChanged gives the new one.",
+        "description": "Type a message into a Claude session (tabId), or the same message into several (tabIds: one result per tab), and submit it. This is also how you answer a sessions_ask_manager question: send the answer to the tabId the question came from. Refused while that session waits on the user (permission or question); a hibernated one is woken first. delivered: true once the session took it as a prompt (intoRunningTurn: it was mid-turn and sees it at its next step); false: typed but not taken yet (sessions_list shows it under unconfirmedSends). A tabId from before a Maestria restart still works: tabIdChanged gives the new one.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "tabId": {
               "type": "string",
-              "description": "Target tab, from sessions_open, sessions_list or a [sessions] notice."
+              "description": "Target tab, from sessions_open, sessions_list or a sessions_ask_manager question."
             },
             "tabIds": {
               "type": "array",
@@ -127,7 +128,7 @@
       },
       {
         "name": "sessions_close",
-        "description": "Close the tab of a session in your tree (tabId, or tabIds for several), e.g. once it finished with nothing to show. Refused while it is working or waiting on the user, and for your own tab. The tab goes to the panel reports with resume, and the user is notified.",
+        "description": "Close the tab of a session in your tree (tabId, or tabIds for several) that finished with nothing to show. Refused while it is working or waiting on the user, and for your own tab. A session that concluded by fact closes by itself. The tab goes to the panel reports with resume, and the user is notified.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -148,171 +149,22 @@
         }
       },
       {
-        "name": "sessions_card",
-        "description": "Set or replace the card of a session in your tree (never your own tab) on your Maestria panel (needs you, running; what ended goes to the reports); use it instead of status reports in chat. A session not yet in your tree is linked to you. The result has link (this card) and panel: paste a maestria:// link bare on its own line to point the user at it. state: working (still running), needs_you (pushed and waiting for a PR review or merge, or any decision: put the PR in proof) or done (nothing left: PR merged or deployed, task closed). done needs doneBecause and is refused while the session runs or waits on the user, while a PR in proof or in its transcript is open, or with unpushed commits. The panel takes each session's column and reason from facts, not from this card, and does not show the card's action or proof in this version: what the user must decide goes in the session's own reply, which the panel shows; a session closes its tab by itself once it concluded by fact (task finished in Wiboor, or every cited PR merged) and rests, and then you no longer talk to it. headline: one short sentence, under 100 chars, of what the user has to do; the question or command itself goes only in action.text (a headline that repeats it is dropped). Up to 3 short bullets. action: a command (kind \"command\", tabId = the tab it runs in), a question (kind \"question\", optional options A/B/C, each with an optional audio) or an approval (kind \"approve\"). The user's answer is typed into the session's terminal (held while it sits at a prompt; after an hour, a restart or a closed tab it goes to you) and you get a copy in answers. proof: images (absolute paths), prs (url, ci), audio and log. You are woken by a [sessions] notice, at most one every 5 min, when a session stops for good, cites a new PR, fails, ends or hibernates mid-turn, or the user closes it; it already has tabId, state, card, reply, whose turn it is and PRs: update each card and answer the user one line per session.",
+        "name": "sessions_ask_manager",
+        "description": "Ask the manager session that opened you (the [G] tab of your color) when only it can decide: a scope doubt, a conflict with another session, a request for another task. Your question is typed into its tab as \"[sessions] <your title> (tabId …) asks: …\", and its answer arrives later typed into this session as a new message (it answers with sessions_send). One open question at a time: a new one is refused until the manager answers, the user writes to you, or an hour passes. Refused when you have no manager, its tab is closed or it is waiting on the user: then end your turn with the question to the user instead, who sees it as Sua vez. Not for status reports: the board reads your state from facts.",
         "inputSchema": {
           "type": "object",
           "properties": {
-            "tabId": {
+            "question": {
               "type": "string",
-              "description": "The session the card is about (the tabId in a [sessions] notice)."
+              "description": "The question, standing alone: the manager does not see your conversation."
             },
-            "state": {
+            "context": {
               "type": "string",
-              "enum": [
-                "working",
-                "needs_you",
-                "done"
-              ]
-            },
-            "headline": {
-              "type": "string",
-              "description": "One sentence: what the user has to do, or what the session is doing."
-            },
-            "keepOpen": {
-              "type": "boolean",
-              "description": "Ignored: tabs close by themselves only when the session concluded by fact."
-            },
-            "doneBecause": {
-              "type": "string",
-              "description": "Required with state done: what finished it (\"PR #12 merged\", \"deployed\", \"task closed\", \"investigation only, no code\"). Shown on the card."
-            },
-            "bullets": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "maxItems": 3,
-              "description": "Up to 3 short lines."
-            },
-            "action": {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "command",
-                    "question",
-                    "approve"
-                  ]
-                },
-                "text": {
-                  "type": "string",
-                  "description": "The full command, the question, or what to approve."
-                },
-                "where": {
-                  "type": "string",
-                  "description": "Where to run it (tab, folder or machine). Optional."
-                },
-                "tabId": {
-                  "type": "string",
-                  "description": "The tab where it belongs. The card then offers \"ir para a aba\" and, for a command, \"enviar para a aba\" (types it into that tab without pressing Enter)."
-                },
-                "options": {
-                  "type": "array",
-                  "maxItems": 6,
-                  "description": "Choices for a question; clicking one answers with it.",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "label": {
-                        "type": "string"
-                      },
-                      "key": {
-                        "type": "string",
-                        "description": "Short key shown on the button. Default A, B, C…"
-                      },
-                      "recommended": {
-                        "type": "boolean"
-                      },
-                      "audio": {
-                        "type": "string",
-                        "description": "Absolute path of an audio clip to listen to before choosing."
-                      }
-                    },
-                    "required": [
-                      "label"
-                    ],
-                    "additionalProperties": false
-                  }
-                }
-              },
-              "required": [
-                "kind",
-                "text"
-              ],
-              "additionalProperties": false
-            },
-            "proof": {
-              "type": "object",
-              "description": "What shows the work: thumbnails, PRs, audio, log.",
-              "properties": {
-                "images": {
-                  "type": "array",
-                  "maxItems": 12,
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Absolute paths of screenshots (png, jpg, webp)."
-                },
-                "prs": {
-                  "type": "array",
-                  "maxItems": 8,
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "url": {
-                        "type": "string"
-                      },
-                      "label": {
-                        "type": "string"
-                      },
-                      "ci": {
-                        "type": "string",
-                        "enum": [
-                          "ok",
-                          "running",
-                          "failed",
-                          "none"
-                        ]
-                      }
-                    },
-                    "required": [
-                      "url"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "audio": {
-                  "type": "array",
-                  "maxItems": 8,
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "path": {
-                        "type": "string"
-                      },
-                      "label": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "path"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "log": {
-                  "type": "string",
-                  "description": "The last lines of a run (tests, build)."
-                }
-              },
-              "additionalProperties": false
+              "description": "What the manager needs to answer: the options, what you found, what each choice breaks. Optional."
             }
           },
           "required": [
-            "tabId",
-            "state"
+            "question"
           ],
           "additionalProperties": false
         }
@@ -332,14 +184,14 @@
         "type": "number",
         "default": 120,
         "title": "compactar gerente parado acima de (mil tokens)",
-        "description": "um gerente parado com o contexto maior que isto recebe /compact (os avisos releem o contexto inteiro a cada vez). 0 desliga."
+        "description": "um gerente parado com o contexto maior que isto recebe /compact (cada mensagem relê o contexto inteiro). 0 desliga."
       },
       {
         "id": "staleAfter",
         "type": "number",
         "default": 24,
         "title": "sessão esperando você vira parada depois de (horas)",
-        "description": "um cartão que espera você há mais que isto sai da contagem vermelha e vai para o grupo \"paradas\", dobrado, na lateral e no painel. 0 desliga."
+        "description": "uma sessão que espera você há mais que isto sai da contagem vermelha e vai para o grupo \"paradas\", dobrado, na lateral e no painel. 0 desliga."
       }
     ],
     "commands": [

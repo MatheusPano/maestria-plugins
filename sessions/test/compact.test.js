@@ -26,13 +26,11 @@ test('an idle manager above the threshold is compacted, once per cooldown', () =
   assert.deepEqual(due(l, [session()], big, { ...opts, threshold: 0 }), []);
 });
 
-test('a manager that is busy, focused, hibernated, waiting or has a notice queued is left alone, and so is a plain session', () => {
-  const { l, g, session } = setup();
+test('a manager that is busy, focused, hibernated or waiting is left alone, and so is a plain session', () => {
+  const { l, session } = setup();
   const big = () => ({ context: 999999 });
   const opts = { threshold: 120000, now: NOW };
   for (const over of [{ status: 'tool' }, { focused: true }, { hibernated: true }, { needsYou: true, status: 'waitingAnswer' }, { id: 'a' }]) {
     assert.deepEqual(due(l, [session(over)], big, opts), [], JSON.stringify(over));
   }
-  l.nodes[g].events = [{ key: 'x', kind: 'error', at: NOW }];
-  assert.deepEqual(due(l, [session()], big, opts), []);
 });

@@ -25,7 +25,7 @@ function identity(links, tabId) {
 }
 
 /** What the board shows from the facts: a change repaints it. */
-const factsKey = (d) => JSON.stringify([d.prs.map((p) => [p.state, p.ci]), d.task && d.task.state, d.commits && d.commits.hashes.length]);
+const factsKey = (d) => JSON.stringify([d.prs.map((p) => [p.state, p.ci, p.head, p.own]), d.task && d.task.state, d.commits && d.commits.hashes.length]);
 
 const startOf = (s, now) => {
   const at = Date.parse(s && s.startedAt);
@@ -281,12 +281,6 @@ class Reporter {
     const d = (sessionId && this.drafts[sessionId]) || reports.draftOf({ sessionId }, startOf(session, this.now()));
     this.sync(d, { ...session, title: session.title || (node && node.name), cwd: session.cwd || (node && node.cwd) });
     this.takeReply(d, session.reply);
-    const card = node && node.card;
-    if (card) {
-      reports.addPrs(d, (card.proof && card.proof.prs) || []);
-      const note = [card.doneBecause, card.headline].filter(Boolean).join('. ');
-      if (note) d.note = note;
-    }
     const line = this.finish(d, { outcome: reports.closedOutcome(d), end: this.now(), by });
     return { line, was };
   }
@@ -327,7 +321,7 @@ class Reporter {
         task ? this.facts.task(task) : null,
       ]);
       if (commits) out.commits = commits;
-      out.prs = (x.prs || []).map((p, i) => (prStates[i] ? { ...p, state: prStates[i].state, ci: prStates[i].ci } : { ...p, state: p.state || null }));
+      out.prs = (x.prs || []).map((p, i) => (prStates[i] ? { ...p, state: prStates[i].state, ci: prStates[i].ci, ...(prStates[i].head ? { head: prStates[i].head } : {}) } : { ...p, state: p.state || null }));
       if (taskState) out.taskState = taskState;
     }
     if (x.sessionId) {
@@ -348,7 +342,7 @@ class Reporter {
         if (!live) return;
         const before = factsKey(live);
         if (f.commits) live.commits = f.commits;
-        if (f.prs) live.prs = f.prs.concat(live.prs.slice(f.prs.length));
+        if (f.prs) live.prs = f.prs.map((p, i) => ((live.prs[i] && live.prs[i].own) || (p.head && p.head === live.branch) ? { ...p, own: true } : p)).concat(live.prs.slice(f.prs.length));
         if (f.taskState && live.task) live.task = { ...live.task, state: f.taskState };
         if (f.tokens) live.tokens = f.tokens;
         this.save();
@@ -381,7 +375,7 @@ class Reporter {
       if (f.prs) l.prs = f.prs;
       if (f.taskState) l.taskState = f.taskState;
       if (f.tokens) l.tokens = f.tokens;
-      if (CLOSED.has(l.outcome)) l.outcome = reports.closedOutcome({ prs: l.prs, task: l.task ? { state: l.taskState } : null });
+      if (CLOSED.has(l.outcome)) l.outcome = reports.closedOutcome({ prs: l.prs, task: l.task ? { state: l.taskState } : null, branch: l.branch });
     });
     if (updated) this.changed();
   }

@@ -30,8 +30,8 @@ function reporter(dir, { now, btime = () => null, links = new Links({}, now), ..
   return new Reporter({ store: new ReportStore(dir), links: () => links, now, btime, ...rest });
 }
 
-test('a closed conversation is done, stopped or closed by the task and PR facts', () => {
-  const pr = (state) => ({ url: 'u', label: 'PR #1', state });
+test('a closed conversation is done, stopped or closed by the task and the facts of its own PRs', () => {
+  const pr = (state) => ({ url: 'u', label: 'PR #1', state, own: true });
   const table = [
     [{ task: { state: 'FINISHED' }, prs: [pr('OPEN')] }, 'done'],
     [{ prs: [pr('MERGED'), pr('MERGED')] }, 'done'],
@@ -42,6 +42,9 @@ test('a closed conversation is done, stopped or closed by the task and PR facts'
     [{ prs: [pr('CLOSED')] }, 'closed'],
     [{ task: { state: 'PAUSED' }, prs: [] }, 'closed'],
     [{ prs: [] }, 'closed'],
+    [{ prs: [{ url: 'x', state: 'MERGED' }] }, 'closed'],
+    [{ prs: [{ url: 'x', state: 'OPEN' }] }, 'closed'],
+    [{ branch: 'b', prs: [{ url: 'x', state: 'MERGED', head: 'b' }] }, 'done'],
   ];
   for (const [facts, outcome] of table) assert.equal(reports.closedOutcome(facts), outcome, JSON.stringify(facts));
 });
@@ -292,11 +295,11 @@ test('closing on purpose writes the line at once, undo takes it back, and the fa
   const now = clock(at(6, 10, 0));
   const fake = {
     commits: async () => ({ hashes: ['abc1234'], unpushed: [] }),
-    pr: async () => ({ state: 'MERGED', ci: 'ok' }),
+    pr: async () => ({ state: 'MERGED', ci: 'ok', head: 'feature/x' }),
     task: async () => 'STARTED',
   };
   const r = reporter(tmp(), { now, facts: fake, tokens: async () => 1234 });
-  const s = { id: 't', kind: 'claude', title: 'x', sessionId: 'a', status: 'idle', reply: { text: 'PR https://github.com/o/r/pull/3', at: 1, links: [{ url: 'https://github.com/o/r/pull/3', label: 'PR #3 · r' }] } };
+  const s = { id: 't', kind: 'claude', title: 'x', sessionId: 'a', status: 'idle', branch: 'feature/x', reply: { text: 'PR https://github.com/o/r/pull/3', at: 1, links: [{ url: 'https://github.com/o/r/pull/3', label: 'PR #3 · r' }] } };
   const h = r.close(s, 'você, no painel');
   assert.equal(h.line.outcome, 'closed');
   r.undo(h);
@@ -368,8 +371,8 @@ test('facts: commits of the branch since the start with the unpushed ones, PR st
     exec: async (cmd, args) => {
       if (cmd === 'gh') {
         calls++;
-        assert.deepEqual(args.slice(-2), ['--json', 'state,mergedAt,statusCheckRollup']);
-        return { code: 0, stdout: JSON.stringify({ state: 'OPEN', mergedAt: null, statusCheckRollup: [{ status: 'IN_PROGRESS', conclusion: '' }] }) };
+        assert.deepEqual(args.slice(-2), ['--json', 'state,mergedAt,statusCheckRollup,headRefName']);
+        return { code: 0, stdout: JSON.stringify({ state: 'OPEN', mergedAt: null, statusCheckRollup: [{ status: 'IN_PROGRESS', conclusion: '' }], headRefName: 'feature/TASK#1' }) };
       }
       return exec(cmd, args);
     },
@@ -382,7 +385,7 @@ test('facts: commits of the branch since the start with the unpushed ones, PR st
   });
   assert.deepEqual(await f.commits(repo, 'feature/TASK#1', Date.now() - 60 * MIN), { hashes: [hash], unpushed: [hash] });
   assert.equal(await f.commits('/nao/existe', 'x', 1), null);
-  assert.deepEqual(await f.pr('https://github.com/o/r/pull/1'), { state: 'OPEN', ci: 'running' });
+  assert.deepEqual(await f.pr('https://github.com/o/r/pull/1'), { state: 'OPEN', ci: 'running', head: 'feature/TASK#1' });
   await f.pr('https://github.com/o/r/pull/1');
   now.add(3 * MIN);
   await f.pr('https://github.com/o/r/pull/1');
@@ -427,15 +430,15 @@ test('the PRs of the reply reach the draft even when the Stop payload carries th
   assert.equal(r.drafts.a.lastReply, 'PR aberto: https://github.com/o/r/pull/7');
 });
 
-test('a close takes what the tree node knows: the card PRs, its why, and the node conversation; a manager close says so', () => {
+test('a close takes the node conversation and folder from the tree; a manager close says so', () => {
   const now = clock(at(6, 10, 0));
   const links = new Links({}, now);
   const g = links.add({ tabId: 'g', name: 'tarefas', manager: true });
   const k = links.add({ tabId: 'w', parent: g, name: 'w' });
-  Object.assign(links.nodes[k], { sessionId: 's-w', cwd: '/r', card: { state: 'done', doneBecause: 'PR #12 mergeado', proof: { prs: [{ url: 'https://github.com/o/r/pull/12', label: 'PR #12' }] } } });
+  Object.assign(links.nodes[k], { sessionId: 's-w', cwd: '/r' });
   const r = reporter(tmp(), { now, links });
   const { line } = r.close({ id: 'w', kind: 'claude', title: '▲ [S] w', status: 'idle' }, 'gerente tarefas');
-  assert.deepEqual([line.sessionId, line.cwd, line.note, line.prs.map((p) => p.label), line.manager], ['s-w', '/r', 'PR #12 mergeado', ['PR #12'], 'tarefas']);
+  assert.deepEqual([line.sessionId, line.cwd, line.note, line.prs, line.manager], ['s-w', '/r', undefined, [], 'tarefas']);
   assert.equal(reports.outcomeText(line), 'encerrada pelo gerente');
 });
 
@@ -516,4 +519,34 @@ test('a day file that cannot be written is reported and does not stop the end of
   } finally {
     fs.chmodSync(dir, 0o700);
   }
+});
+
+test('a PR is the conversation\'s own when it created it with gh pr create or a prompt to it cited it; a reply only cites', () => {
+  const d = reports.draftOf({ sessionId: 'a' }, 1);
+  const url = (n) => `https://github.com/o/r/pull/${n}`;
+  assert.equal(reports.applyHook(d, 'UserPromptSubmit', { prompt: `revise ${url(5)} e o https://github.com/o/r/compare/x` }, 2), true);
+  reports.addPrs(d, [{ url: url(6) }, { url: url(5) }]);
+  const created = reports.applyHook(d, 'PostToolUse', { tool_name: 'Bash', tool_input: { command: "gh pr create --title 'x' --body \"$(cat <<'EOF'\nbody\nEOF\n)\"" }, tool_response: { stdout: `${url(7)}\n`, stderr: '' } }, 3);
+  assert.equal(created, true, 'a new own PR is worth saving at once');
+  reports.applyHook(d, 'PostToolUse', { tool_name: 'Bash', tool_input: { command: 'gh pr view 8' }, tool_response: { stdout: url(8) } }, 4);
+  reports.applyHook(d, 'PostToolUse', { tool_name: 'mcp__github__create_pull_request', tool_input: {}, tool_response: [{ type: 'text', text: JSON.stringify({ html_url: url(9) }) }] }, 5);
+  reports.applyHook(d, 'UserPromptSubmit', { prompt: `<task-notification>${url(10)}</task-notification>` }, 6);
+  reports.applyHook(d, 'UserPromptSubmit', { prompt: `[sessions] w (tabId w) asks: merge ${url(12)}?` }, 7);
+  reports.addPrs(d, [{ url: url(6) }], true);
+  assert.deepEqual(d.prs.map((p) => [p.url.split('/').pop(), Boolean(p.own)]), [['5', true], ['6', true], ['7', true], ['9', true]]);
+  reports.addPrs(d, [{ url: url(11) }]);
+  assert.equal(d.prs.find((p) => p.url === url(11)).own, undefined, 'a PR only a reply cited is not its own');
+});
+
+test('a PR headed on the branch the conversation had when gh answered stays its own after a checkout', async () => {
+  const now = clock(at(6, 10, 0));
+  const fake = { commits: async () => null, pr: async () => ({ state: 'OPEN', ci: 'ok', head: 'feature/x' }), task: async () => null };
+  const r = reporter(tmp(), { now, facts: fake });
+  const s = { id: 't', kind: 'claude', title: 'x', sessionId: 'a', status: 'idle', branch: 'feature/x' };
+  r.observe([s]);
+  r.takeReply(r.drafts.a, { text: 'PR', at: 1, links: [{ url: 'https://github.com/o/r/pull/3' }] });
+  await r.refreshFacts(r.drafts.a);
+  r.observe([{ ...s, branch: 'main' }]);
+  assert.equal(r.drafts.a.branch, 'main');
+  assert.equal(r.drafts.a.prs[0].own, true);
 });

@@ -23,7 +23,6 @@ const BY_ID = new Map(COLORS.map((c) => [c.id, c]));
 const LEGACY = ['🟥', '🟦', '🟩', '🟨', '🟪', '🟧', '🟫', '⬜', '⬛'];
 const PREFIX = new RegExp(`^(?:(?:${[...COLORS.map((c) => c.mark), ...LEGACY].join('|')})\\s*)+(?:\\[[GS]\\]\\s*)?`, 'u');
 const FORGET_MS = 3 * 24 * 3600 * 1000;
-const DONE_FORGET_MS = 24 * 3600 * 1000;
 const SEEN_MS = 3600 * 1000;
 const FORMER_TABS = 5;
 
@@ -31,17 +30,36 @@ const colorOf = (id) => BY_ID.get(id) || COLORS[0];
 const bare = (name) => String(name || '').replace(PREFIX, '').trim();
 const tinted = (name, colorId, manager = false) => `${colorOf(colorId).mark} [${manager ? 'G' : 'S'}] ${bare(name)}`;
 
+/** links.json version 2 (sessions 2.0.0): nodes no longer keep the manager's card, the notice queue or its relay state. */
+const VERSION = 2;
+const DROPPED = ['card', 'events', 'relayedAt', 'inbox', 'seenPrs', 'interruptedAt'];
+
+/** The nodes of an older links.json without the fields 2.0.0 dropped; [changed] says whether any node had one. */
+function migrate(nodes) {
+  let changed = false;
+  for (const n of Object.values(nodes)) {
+    for (const k of DROPPED) {
+      if (k in n) {
+        delete n[k];
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
 class Links {
   constructor(data = {}, now = Date.now) {
     this.now = now;
     this.nodes = { ...(data.nodes || {}) };
     this.seq = Number(data.seq) || 0;
     this.history = Array.isArray(data.history) ? data.history : [];
+    this.migrated = !(Number(data.v) >= VERSION) && migrate(this.nodes);
   }
 
   /** [history] is only the closed tabs of before the reports, until the reports take them in. */
   toJSON() {
-    return { nodes: this.nodes, seq: this.seq, ...(this.history.length ? { history: this.history } : {}) };
+    return { v: VERSION, nodes: this.nodes, seq: this.seq, ...(this.history.length ? { history: this.history } : {}) };
   }
 
   byTab(tabId) {
@@ -121,7 +139,7 @@ class Links {
         if (!n.sessionId && s.sessionId) n.sessionId = s.sessionId;
         if (s.cwd) n.cwd = s.cwd;
         n.seenAt = now;
-      } else if (sessions.length && (n.card && n.card.state === 'done' ? this.now() - Math.max(n.seenAt || 0, n.card.doneAt || 0) > DONE_FORGET_MS : this.now() - (n.seenAt || 0) > FORGET_MS)) {
+      } else if (sessions.length && this.now() - (n.seenAt || 0) > FORGET_MS) {
         delete this.nodes[key];
         for (const m of Object.values(this.nodes)) if (m.parent === key) m.parent = n.parent;
         changed = true;

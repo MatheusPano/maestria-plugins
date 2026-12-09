@@ -3,7 +3,7 @@
 
 const path = require('path');
 const { plain, split } = require('./cards');
-const { concluded } = require('./state');
+const { concluded, ownedPrs } = require('./state');
 
 const GOAL_CHARS = 500;
 const TEXT_CHARS = 300;
@@ -11,6 +11,8 @@ const PROMPT_CHARS = 4000;
 const ERROR_CHARS = 160;
 /** Prompts Claude Code writes itself (a background task ending, an agent message): not something you asked. */
 const MACHINE = /^\s*<(?:task-notification|agent-message)\b/;
+/** A question sessions_ask_manager typed into the manager: the PRs in it belong to the session that asked. */
+const FRAMED = /^\s*\[sessions\] /;
 const PULL = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
 
 const OUTCOMES = {
@@ -72,6 +74,7 @@ function applyHook(draft, name, p, now) {
         if (!draft.goal) draft.goal = cut(text, GOAL_CHARS);
         draft.lastPrompt = cut(text, TEXT_CHARS);
         draft.fullPrompt = plain(p.prompt).trim().slice(0, PROMPT_CHARS);
+        if (!FRAMED.test(p.prompt)) addPrs(draft, urlsIn(p.prompt), true);
       }
       draft.promptAt = now;
       draft.turns = (draft.turns || 0) + 1;
@@ -87,28 +90,54 @@ function applyHook(draft, name, p, now) {
     draft.error = { text: cut(p.error || p.message || '', ERROR_CHARS), at: now };
   }
   if (name === 'PreToolUse') draft.lastTool = { name: p.tool_name || '', line: toolLine(p), at: now };
+  const created = name === 'PostToolUse' && addPrs(draft, createdPrs(p), true);
   if (name === 'SessionEnd') draft.endReason = p.reason || 'other';
   else if (IN_TURN.has(name)) delete draft.endReason;
   if (IN_TURN.has(name)) draft.busy = true;
   else if (turnEnded(name, p)) draft.busy = false;
-  return name !== 'PreToolUse' && name !== 'PostToolUse' ? true : draft.busy !== wasBusy;
+  return name !== 'PreToolUse' && name !== 'PostToolUse' ? true : created || draft.busy !== wasBusy;
 }
 
-/** The PR links of a reply, added to the draft without repeating (compare links are not PRs). */
-function addPrs(draft, links) {
-  const seen = new Set(draft.prs.map((p) => p.url));
+/** The PR links of a reply, added to the draft without repeating (compare links are not PRs); [own] marks them as the conversation's own. */
+function addPrs(draft, links, own = false) {
+  const byUrl = new Map(draft.prs.map((p) => [p.url, p]));
+  let changed = false;
   for (const l of links || []) {
     const m = String(l.url || '').match(PULL);
-    if (!m || seen.has(m[0])) continue;
-    seen.add(m[0]);
-    draft.prs.push({ url: m[0], label: l.label || m[0].replace('https://github.com/', ''), state: null });
+    if (!m) continue;
+    const was = byUrl.get(m[0]);
+    if (was) {
+      if (own && !was.own) {
+        was.own = true;
+        changed = true;
+      }
+      continue;
+    }
+    const pr = { url: m[0], label: l.label || m[0].replace('https://github.com/', ''), state: null, ...(own ? { own: true } : {}) };
+    byUrl.set(m[0], pr);
+    draft.prs.push(pr);
+    changed = true;
   }
+  return changed;
+}
+
+const PULLS = /https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+/g;
+const urlsIn = (text) => [...new Set(String(text || '').match(PULLS) || [])].map((url) => ({ url }));
+const CREATES_PR = /\bgh\s+pr\s+create\b/;
+
+/** The PRs a tool call created: `gh pr create` in a Bash command, or a create_pull_request tool, with the URL in its output. */
+function createdPrs(p) {
+  const input = p.tool_input || {};
+  const creates = (p.tool_name === 'Bash' && CREATES_PR.test(String(input.command || ''))) || /create_pull_request$/.test(String(p.tool_name || ''));
+  if (!creates) return [];
+  const out = p.tool_response;
+  return urlsIn(typeof out === 'string' ? out : JSON.stringify(out || ''));
 }
 
 /** Closed by someone (tab, panel, manager, cleanup, /clear): done, stopped or closed by the task and PR facts. */
-function closedOutcome({ prs = [], task = null }) {
-  if (concluded({ prs, task })) return 'done';
-  const open = prs.some((p) => p.state === 'OPEN');
+function closedOutcome({ prs = [], task = null, branch = '' }) {
+  if (concluded({ prs, task, branch })) return 'done';
+  const open = ownedPrs({ prs, branch }).some((p) => p.state === 'OPEN');
   if (open || (task && task.state === 'STARTED')) return 'stopped';
   return 'closed';
 }

@@ -32,25 +32,40 @@ test('reconcile segue o sessionId quando o tabId muda e esquece o que sumiu há 
   assert.equal(l.nodes[gone], undefined);
 });
 
-test('a aba fechada com cartão feito é esquecida depois de um dia, as outras depois de três; lista vazia não esquece nada', () => {
+test('a closed tab is forgotten after three days, whatever it was; an empty list forgets nothing', () => {
   let now = 0;
   const l = new Links({}, () => now);
   const root = l.add({ tabId: 't1', name: 'g', manager: true });
-  const done = l.add({ tabId: 't2', parent: root, name: 'd' });
-  const open = l.add({ tabId: 't3', parent: root, name: 'o' });
-  l.nodes[done].card = { state: 'done' };
-  l.nodes[open].card = { state: 'needs_you' };
+  const gone = l.add({ tabId: 't2', parent: root, name: 'd' });
   const live = [{ id: 't1', sessionId: 's1' }];
   now = 25 * 3600 * 1000;
-  assert.equal(l.reconcile([]), false);
-  assert.ok(l.nodes[done]);
   l.reconcile(live);
-  assert.equal(l.nodes[done], undefined);
-  assert.ok(l.nodes[open]);
+  assert.ok(l.nodes[gone], 'one day is not enough');
   now = 4 * 24 * 3600 * 1000;
+  assert.equal(l.reconcile([]), false);
+  assert.ok(l.nodes[gone]);
   l.reconcile(live);
-  assert.equal(l.nodes[open], undefined);
+  assert.equal(l.nodes[gone], undefined);
   assert.ok(l.nodes[root]);
+});
+
+test('an older links.json loses the card, the notice queue and the relay fields once; version 2 is kept as is', () => {
+  const old = {
+    seq: 2,
+    nodes: {
+      n1: { tabId: 'g', name: 'g', manager: true, color: 'red', events: [{ kind: 'turn' }], relayedAt: 5, inbox: [{ text: 'x' }] },
+      n2: { tabId: 'a', parent: 'n1', name: 'a', color: 'red', busy: true, pending: [{ text: 'held' }], card: { state: 'done' }, seenPrs: ['u'], interruptedAt: 3 },
+    },
+  };
+  const l = new Links(old);
+  assert.equal(l.migrated, true);
+  assert.deepEqual(l.nodes.n1, { tabId: 'g', name: 'g', manager: true, color: 'red' });
+  assert.deepEqual(l.nodes.n2, { tabId: 'a', parent: 'n1', name: 'a', color: 'red', busy: true, pending: [{ text: 'held' }] });
+  const saved = JSON.parse(JSON.stringify(l.toJSON()));
+  assert.equal(saved.v, 2);
+  assert.equal(new Links(saved).migrated, false);
+  assert.equal(new Links({ v: 2, nodes: { n1: { tabId: 'g', card: { state: 'x' } } } }).migrated, false, 'a version 2 file is not touched');
+  assert.equal(new Links({ nodes: { n1: { tabId: 'g' } } }).migrated, false, 'nothing to drop');
 });
 
 test('depois do /clear a aba ganha outro sessionId e o nó segue a aba; se a conversa antiga está noutra aba, o nó vai com ela', () => {
@@ -83,9 +98,8 @@ test('the sidebar puts the red reasons first with the reason under the name, and
   const l = new Links({}, () => 0);
   const root = l.add({ tabId: 't1', name: 'gerente', manager: true });
   l.add({ tabId: 't4', parent: root, name: 'pronto' });
-  const work = l.add({ tabId: 't3', parent: root, name: 'trabalha' });
+  l.add({ tabId: 't3', parent: root, name: 'trabalha' });
   l.add({ tabId: 't2', parent: root, name: 'pergunta' });
-  l.nodes[work].card = { state: 'needs_you', headline: 'the card no longer decides', since: 0 };
   const sessions = [
     { id: 't1', kind: 'claude', title: '● gerente', status: 'working', statusLabel: 'pensando' },
     { id: 't2', kind: 'claude', title: '● TASK#2 pergunta', status: 'waitingPermission', needsYou: true, facts: { lastEventAt: 4 * 60000, prs: [] } },
@@ -103,7 +117,7 @@ test('the sidebar puts the red reasons first with the reason under the name, and
   assert.equal(items[3].action, `fold:${root}`);
   assert.equal(badge, '1');
   assert.equal(sidebar(l, [{ ...sessions[0], status: 'waitingPermission', needsYou: true }, ...sessions.slice(1)], {}, now).badge, '2', 'the manager waiting on you counts too');
-  sessions[2] = { ...sessions[2], status: 'idle', facts: { prs: [{ url: 'https://github.com/o/r/pull/9', state: 'OPEN', ci: 'running' }], lastEventAt: 9 * 60000 } };
+  sessions[2] = { ...sessions[2], status: 'idle', facts: { prs: [{ url: 'https://github.com/o/r/pull/9', state: 'OPEN', ci: 'running', own: true }], lastEventAt: 9 * 60000 } };
   const pr = sidebar(l, sessions, {}, now).blocks[1].items.find((i) => i.title === 'trabalha');
   assert.deepEqual([pr.subtitle, pr.meta, pr.avatar.color], ['revisar/mergear PR #9', '1 min', 'red']);
   items = sidebar(l, sessions, { unfolded: { [root]: true } }, now).blocks[1].items;
@@ -187,7 +201,6 @@ test('gerente com a aba fechada diz "fechada" e o clique retoma a conversa; sess
   const r = l.add({ tabId: 'velha', name: 'tarefas', manager: true });
   const kid = l.add({ tabId: 'k', parent: r, name: 'filha' });
   const gone = l.add({ tabId: 'sumiu', parent: r, name: 'fechou' });
-  l.nodes[gone].card = { state: 'needs_you', headline: 'merge o PR' };
   const items = sidebar(l, [{ id: 'k', kind: 'claude', title: 'filha', status: 'tool' }], { unfolded: { [r]: true } }).blocks[1].items;
   const [boss, live, closed] = items;
   assert.deepEqual([boss.title, boss.subtitle, boss.action, boss.menu[0].action], ['tarefas', 'fechada · 1 rodando · 1 sem pendência', `resume:${r}`, `resume:${r}`]);

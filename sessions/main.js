@@ -1,7 +1,7 @@
 'use strict';
 
 const fs = require('fs');
-const { spawn, execFile } = require('child_process');
+const { execFile } = require('child_process');
 const os = require('os');
 const path = require('path');
 const mx = require('./maestria');
@@ -10,10 +10,10 @@ const { Links, tinted, bare, isOpen } = require('./lib/links');
 const { awake, typeInto } = require('./lib/wake');
 const { sidebar } = require('./lib/tree');
 const { ALL, panel, detail, managerKeys, RESTING, PROMPT, behindOf, behind, closable } = require('./lib/cards');
-const { deliver, flushPending, dropPending, handOver, answeredInTab, copy, PENDING_MS } = require('./lib/answers');
+const { deliver, flushPending, dropPending, PENDING_MS } = require('./lib/answers');
 const { replies, cwdOf } = require('./lib/replies');
 const doctor = require('./lib/doctor');
-const relay = require('./lib/relay');
+const { Sent, fromUser } = require('./lib/sent');
 const reports = require('./lib/reports');
 const reportView = require('./lib/report-view');
 const { ReportStore } = require('./lib/report-store');
@@ -23,8 +23,6 @@ const { facts } = require('./lib/facts');
 const closer = require('./lib/closer');
 const { cutOf } = require('./lib/state');
 const cleanup = require('./lib/cleanup');
-const autocard = require('./lib/autocard');
-const ci = require('./lib/ci');
 const compact = require('./lib/compact');
 const modelOf = require('./lib/model');
 const usage = require('./lib/usage');
@@ -32,9 +30,12 @@ const manager = require('./lib/manager');
 
 const MANAGER_BRIEF = [
   'Você é um gerente de sessões na Maestria. Divida o trabalho e delegue: abra uma sessão por frente com sessions_open',
-  '(cada pedido se sustenta sozinho, a sessão nova não sabe nada desta conversa), acompanhe pelos avisos [sessions] (sessions_list, que já vem enxuto, só quando precisar; all: true lista tudo)',
-  'e mande instruções com sessions_send (tabIds manda o mesmo texto a várias). As sessões que você abre ganham a sua cor. No cartão, o headline é uma frase curta; a pergunta vai só em action.text. Não faça o trabalho pesado você mesmo:',
-  'coordene, junte os resultados e reporte. Um cartão só vai para done quando não sobra nada: PR mergeado ou em produção e tarefa fechada; push feito esperando PR ou merge é needs_you. O painel mostra o estado tirado de fatos (Rodando ou Sua vez, com o motivo), não do cartão, e nesta versão não mostra a ação nem as provas do cartão: o que o usuário precisa decidir vai na resposta da própria sessão. A aba de uma sessão fecha sozinha quando ela conclui por fato (task finalizada no Wiboor, ou todos os PRs citados mergeados) e está parada: vai para os relatórios do painel, com retomar, e depois disso você não fala mais com ela. Uma sessão que terminou sem nada para mostrar você fecha com sessions_close. Quando citar um cartão ou o painel, cole o link maestria:// que o sessions_card devolve, sozinho na linha: clicado, ele abre o cartão. Uma sessão que para sem pergunta nem PR novo tem o cartão atualizado pelo plugin (cardAuto) e não te avisa. Você recebe um aviso [sessions] só quando uma sessão pede ação (terminou com uma pergunta, citou um PR novo, deu erro, encerrou ou hibernou no meio do turno, ou o usuário fechou a aba), no máximo um a cada 5 min e já com tabId, estado, cartão, resposta, de quem é a vez e PRs. O aviso basta para agir: atualize o cartão de cada sessão com sessions_card e responda ao usuário uma linha por sessão, com o estado real, o que falta e de quem é a vez. Só chame sessions_list ou leia o transcript quando uma entrada estiver ambígua ou cortada demais para decidir; um aviso sem mudança para o usuário se responde numa linha curta. O que o usuário escreveu direto numa sessão e as sessões esperando na aba vão no fim do aviso; sem aviso, aparecem nos events do próximo sessions_list. Nunca diga que algo está pronto sem ter conferido. O pedido do usuário chega na próxima mensagem.',
+  '(cada pedido se sustenta sozinho, a sessão nova não sabe nada desta conversa) e mande instruções com sessions_send (tabIds manda o mesmo texto a várias).',
+  'As sessões que você abre ganham a sua cor. Não faça o trabalho pesado você mesmo: coordene, junte os resultados e reporte.',
+  'Você não escreve estado: o painel e os relatórios saem de fatos (hooks, abas, git, gh, Wiboor), e sessions_list traz de cada sessão o estado (Rodando ou Sua vez, com o motivo), o último pedido, a última resposta, PRs, task e branch.',
+  'Você só é acordado pelo usuário ou por uma sessão sua que chama sessions_ask_manager: a pergunta chega como "[sessions] <sessão> (tabId …) asks: …"; responda com sessions_send para esse tabId e, se só o usuário pode decidir, pergunte a ele e repasse a resposta do mesmo jeito.',
+  'A aba de uma sessão fecha sozinha quando ela conclui por fato (task finalizada no Wiboor, ou os PRs dela mergeados) e está parada; uma sessão que terminou sem nada para mostrar você fecha com sessions_close.',
+  'Nunca diga que algo está pronto sem ter conferido. O pedido do usuário chega na próxima mensagem.',
 ].join(' ');
 
 const state = {
@@ -49,13 +50,10 @@ const state = {
   probed: false,
   modal: null,
   live: {},
-  ui: { picked: {}, rejecting: {}, clears: {}, open: {}, writing: {}, images: {}, unfolded: {}, unfoldedStale: {}, showStale: false, staleMs: 0, reportDay: null, reportsToday: 0, playing: null, focus: null, expanded: null },
+  ui: { clears: {}, writing: {}, images: {}, unfolded: {}, unfoldedStale: {}, showStale: false, staleMs: 0, reportDay: null, reportsToday: 0, focus: null, expanded: null },
   title: undefined,
   doctor: false,
-  sent: new relay.Sent(),
-  asking: new relay.Asking(),
-  permitting: new Map(),
-  pre: new Map(),
+  sent: new Sent(),
   lastSessions: [],
   closeFailed: new Map(),
   cleanup: null,
@@ -66,8 +64,6 @@ const state = {
   readySince: {},
   settings: {},
   compacted: new Map(),
-  ciAsked: new Map(),
-  polling: false,
   reporter: null,
   revival: null,
   continuing: new Set(),
@@ -75,7 +71,6 @@ const state = {
 const PANEL = 'painel';
 const LEGACY_PANEL = 'painel:';
 const CARD = 'cartao:';
-const IMAGE = 'imagem:';
 const DOCTOR = 'diagnostico';
 const CLEANUP = 'limpeza';
 const ARCHIVE_IDLE = '3d';
@@ -159,6 +154,7 @@ function load() {
   try {
     state.links = new Links(JSON.parse(fs.readFileSync(state.file, 'utf8')));
     fs.copyFileSync(state.file, bak);
+    if (state.links.migrated) writeLinks();
     return;
   } catch (e) {
     if (e.code !== 'ENOENT') {
@@ -188,7 +184,6 @@ const CONFIRM_MS = 2000;
 function observeEnds(sessions) {
   if (!state.reporter) return [];
   const ended = state.reporter.observe(sessions);
-  for (const e of ended) if (e.closed && e.key) relay.queue(state.links, e.key, { kind: 'closed' });
   if (state.reporter.missing.size) setTimeout(schedule, CONFIRM_MS);
   return ended;
 }
@@ -208,7 +203,7 @@ const RETRY_MS = 10 * 60 * 1000;
 async function closeDone(sessions) {
   const closed = [];
   const now = Date.now();
-  for (const { key, session, task } of closer.due(state.links, sessions, now)) {
+  for (const { session, task } of closer.due(state.links, sessions, now)) {
     if (now - (state.closeFailed.get(session.id) || 0) < RETRY_MS) continue;
     const h = endTab(session, 'sozinha: concluiu');
     try {
@@ -219,7 +214,6 @@ async function closeDone(sessions) {
       mx.request('window.showBanner', { text: `sessions: não fechou ${h.name} (${e.message}); tento de novo em 10 min` }).catch(() => {});
       continue;
     }
-    if (key) relay.forget(state.links, key);
     closed.push({ name: task || h.name });
   }
   if (closed.length) await mx.request('window.notify', closer.notice(closed)).catch(() => mx.request('window.showBanner', { text: closer.notice(closed).title }).catch(() => {}));
@@ -296,11 +290,9 @@ async function runCleanup() {
   let closed = 0;
   let failed = 0;
   for (const s of sessions.filter((x) => still.has(x.id))) {
-    const key = state.links.byTab(s.id);
     const h = endTab(s, 'você, na limpeza');
     try {
       await mx.request('session.close', { tabId: s.id });
-      if (key) relay.queue(state.links, key, { kind: 'closed', text: 'na limpeza' });
       closed++;
     } catch (e) {
       state.reporter.undo(h);
@@ -363,15 +355,12 @@ async function refresh() {
   state.ui.parked = cleanup.candidates(state.links, sessions, { touched: (s) => readReply.touched(s.sessionId, s.cwd) }).length;
   state.ui.archivable = archivable(sessions).length;
   const settled = settleTurns(sessions);
-  const cut = interruptions(sessions);
-  const carded = autocard.run(state.links, sessions);
   await compactIdle(sessions);
   const reconciled = state.links.reconcile(sessions);
   if (state.reporter) state.reporter.pollFacts(sessions).catch((e) => mx.log('facts:', e.message));
   const auto = await closeDone(sessions);
   deliverPending(sessions);
-  if (reconciled || gone.length || settled || cut || carded || auto) writeLinks();
-  await flushRelays(sessions);
+  if (reconciled || gone.length || settled || auto) writeLinks();
   await sendOnce(state.retitled, state.links.retitles(sessions), (w) => w.title, ({ tabId, title }) =>
     mx.request('session.rename', { tabId, title }).catch((e) => mx.log('rename:', e.message)),
   );
@@ -543,27 +532,18 @@ const exec = (cmd, args) =>
     execFile(cmd, args, { timeout: 8000 }, (err, stdout) => resolve({ code: err ? (Number.isInteger(err.code) ? err.code : 1) : 0, stdout: String(stdout || '') }));
   });
 
-const prsOf = (s) => {
-  const r = s && s.sessionId ? readReply(s.sessionId, s.cwd) : null;
-  return ((r && r.links) || []).map((l) => l.url);
-};
-
 const ctx = ({ tabId, cwd }) => ({
   request,
   withFacts,
-  exec,
-  prsOf,
   replyOf: (s) => (s && s.sessionId ? readReply(s.sessionId, s.cwd) : null),
   home: os.homedir(),
   cwd,
   tabId,
   isDir,
-  dataDir: state.dataDir,
   links: state.links,
   report: { close: endTab, undo: (h) => state.reporter.undo(h), summary: summaryOf },
   sent: state.sent,
   save,
-  showPanel,
   log: (...a) => mx.log(...a),
 });
 
@@ -631,7 +611,6 @@ const { IN_TURN, turnEnded } = reports;
 function setBusy(node, busy) {
   if (Boolean(node.busy) === busy) return false;
   node.busy = busy;
-  if (node.card) node.card = { ...node.card, busy };
   return true;
 }
 
@@ -653,98 +632,27 @@ function settleTurns(sessions, now = Date.now()) {
   return changed;
 }
 
-/** A session whose claude ended or hibernated while the hooks still had it in a turn: tell its manager once per turn. */
-function interruptions(sessions) {
-  const byId = new Map(sessions.map((s) => [s.id, s]));
-  let changed = false;
-  for (const [key, n] of Object.entries(state.links.nodes)) {
-    const s = n.parent && n.busy && byId.get(n.tabId);
-    if (!s || s.kind !== 'claude' || !(s.restored || s.hibernated || s.exited || s.status === 'ended')) continue;
-    if (n.interruptedAt === (n.busyAt || 0)) continue;
-    n.interruptedAt = n.busyAt || 0;
-    const text = s.restored ? s.restored.cause : s.hibernated ? 'hibernated' : s.exited ? 'exited' : 'ended';
-    if (relay.queue(state.links, key, { kind: 'interrupted', text })) setTimeout(schedule, relay.limits.quiet + 500);
-    changed = true;
-  }
-  return changed;
-}
-
-/**
- * O turno da sessão pelos hooks: [node.busy] (gravado, sobrevive ao restart) diz se ela estava no meio de um turno quando a aba sumiu,
- * e a pergunta ou a permissão respondida na aba passa a vez na hora. A permissão vale só pra ferramenta que a pediu ([tool_use_id]).
- */
-function trackTurn(node, name, tabId, p) {
-  let changed = false;
+/** The session's turn by the hooks: [node.busy] (saved, survives a restart) says whether it was mid-turn when its tab went away. */
+function trackTurn(node, name, p) {
   const busy = IN_TURN.has(name) ? true : turnEnded(name, p) ? false : null;
   if (busy) node.busyAt = Date.now();
-  if (busy !== null && setBusy(node, busy)) changed = true;
-  const id = p.tool_use_id;
-  if (name === 'PreToolUse') state.pre.set(tabId, { id, done: false });
-  if ((name === 'PostToolUse' || name === 'PostToolUseFailure') && state.pre.get(tabId) && state.pre.get(tabId).id === id) state.pre.get(tabId).done = true;
-  if (name === 'Notification' && p.notification_type === 'permission_prompt') {
-    const pre = state.pre.get(tabId);
-    if (pre && !pre.done && pre.id) state.permitting.set(tabId, pre.id);
-  }
-  const permitted = name === 'PostToolUse' && id && state.permitting.get(tabId) === id;
-  if (permitted || ((name === 'PostToolUseFailure' || name === 'PostToolUse') && state.permitting.get(tabId) === id) || busy !== null) state.permitting.delete(tabId);
-  if (name === 'PostToolUse' && (p.tool_name === 'AskUserQuestion' || permitted) && answeredInTab(node, Date.now())) changed = true;
-  return changed;
+  return busy !== null && setBusy(node, busy);
 }
 
-/** Um hook de uma sessão com gerente vira evento na fila dele: turno terminado, esperando você, ou o que você digitou direto nela. */
-function relayHook(name, tabId, payload) {
-  const key = state.links.byTab(tabId);
+/** A hook of a tab in the tree: the turn of a managed session, and what you typed straight into it (it drops a held answer and clears the question it asked its manager). */
+function nodeHook(name, tabId, payload) {
   const p = payload || {};
-  if (!key || !state.links.nodes[key].parent) {
-    if (name === 'UserPromptSubmit') relay.fromUser(state.sent, tabId, p.prompt);
-    return;
-  }
+  const text = name === 'UserPromptSubmit' ? fromUser(state.sent, tabId, p.prompt) : null;
+  const key = state.links.byTab(tabId);
+  if (!key) return;
   const node = state.links.nodes[key];
-  if (trackTurn(node, name, tabId, p)) writeLinks();
-  let event = null;
-  if (name === 'UserPromptSubmit') {
-    const text = relay.fromUser(state.sent, tabId, p.prompt);
-    if (text) dropPending(state.links.nodes[key]);
-    if (text && state.links.nodes[key].card) {
-      handOver(state.links.nodes[key], text, Date.now(), true);
-      writeLinks();
-    }
-    if (text) event = { kind: 'direct', text };
-  } else if (name === 'Stop') event = { kind: 'turn' };
-  else if (name === 'StopFailure') event = { kind: 'error', text: String(p.error || p.message || '') };
-  else if (name === 'Notification' && !/waiting for your input/i.test(String(p.message || ''))) event = { kind: 'waiting', text: String(p.message || '') };
-  if (!event || !relay.queue(state.links, key, event)) return;
-  writeLinks();
-  setTimeout(schedule, relay.limits.quiet + 500);
-}
-
-/** Manda a fila de cada gerente que pode receber agora (parado, sem foco, sem pergunta). */
-async function flushRelays(sessions) {
-  const now = Date.now();
-  for (const node of Object.values(state.links.nodes)) {
-    const manager = sessions.find((s) => s.id === node.tabId);
-    if (!relay.due(node, manager, now, state.asking.has(node.tabId))) continue;
-    const { wake, keep, waiting, asking, direct } = relay.sort(state.links, node.events, sessions, now);
-    if (!wake.length) {
-      if (keep.length !== node.events.length) {
-        node.events = keep;
-        writeLinks();
-      }
-      continue;
-    }
-    const told = keep.filter((e) => direct.includes(e) || (e.kind === 'waiting' && asking.includes(e.key)));
-    node.events = keep.filter((e) => !told.includes(e));
-    node.relayedAt = now;
-    try {
-      await request('terminal.sendText', { tabId: manager.id, text: relay.digest(state.links, wake, sessions, now, { waiting, asking, direct }), submit: true });
-      relay.markSeen(state.links, wake, sessions);
-    } catch (e) {
-      mx.log('aviso ao gerente:', e.message);
-      node.events = [...wake, ...told, ...(node.events || [])];
-      node.relayedAt = 0;
-    }
-    writeLinks();
+  let changed = Boolean(node.parent) && trackTurn(node, name, p);
+  if (text && dropPending(node)) changed = true;
+  if (text && node.asking) {
+    delete node.asking;
+    changed = true;
   }
+  if (changed) writeLinks();
 }
 
 mx.onNotification('event', ({ type, tabId, name, payload }) => {
@@ -752,9 +660,8 @@ mx.onNotification('event', ({ type, tabId, name, payload }) => {
     if (name === 'PreToolUse') state.live[tabId] = reports.toolLine(payload);
     else if (name === 'Stop' || name === 'SessionEnd') delete state.live[tabId];
     if (name === 'Stop') for (const ms of SUGGESTION_WAIT) setTimeout(schedule, ms);
-    state.asking.hook(tabId, name, payload);
     if (state.reporter) state.reporter.hook(name, payload, state.lastSessions.find((s) => s.id === tabId) || null);
-    relayHook(name, tabId, payload);
+    nodeHook(name, tabId, payload);
   }
   if (type === 'sidebar.shown' || type === 'hook' || String(type).startsWith('session.')) schedule();
 });
@@ -768,7 +675,7 @@ async function openDoctor() {
   return mx.request('view.open', { viewId: DOCTOR, title: 'diagnóstico das sessões', modal: true, width: 760, height: 560, rfw: { library: LIBRARY, root: 'doctor' }, data: doctorData(sessions) });
 }
 
-/** "Arrumar tudo": só o que o diagnóstico marca como seguro (esquecer fechadas sem cartão, apagar arquivos soltos). */
+/** "Arrumar tudo": only what the doctor marks safe (forget closed sessions, delete loose files). */
 async function fixAll() {
   for (const f of findings(await listSessions()).filter((x) => x.auto)) await onAction(f.fix);
   return schedule();
@@ -781,39 +688,6 @@ async function openCard(key) {
   return mx.request('view.open', { viewId: CARD + key, title: d.title, modal: true, width: 980, height: 720, rfw: { library: LIBRARY, root: 'detail' }, data: d });
 }
 
-function stopAudio() {
-  const p = state.ui.playing;
-  state.ui.playing = null;
-  if (p && p.proc) p.proc.kill();
-}
-
-/** Toca (ou para) um áudio do cartão: as opções de uma pergunta ou os áudios da prova. */
-function toggleAudio(key, kind, i) {
-  const id = `${kind}:${i}`;
-  const was = state.ui.playing;
-  stopAudio();
-  if (was && was.key === key && was.id === id) return schedule();
-  const card = state.links.nodes[key] && state.links.nodes[key].card;
-  const file = kind === 'opt' ? card && card.action && card.action.options[i] && card.action.options[i].audio : card && card.proof && card.proof.audio[i] && card.proof.audio[i].path;
-  if (!file) return null;
-  const [cmd, args] = process.platform === 'darwin' ? ['afplay', [file]] : ['ffplay', ['-nodisp', '-autoexit', '-loglevel', 'quiet', file]];
-  const proc = spawn(cmd, args, { stdio: 'ignore' });
-  const playing = { key, id, proc };
-  const done = () => {
-    if (state.ui.playing === playing) {
-      state.ui.playing = null;
-      schedule();
-    }
-  };
-  proc.on('exit', done);
-  proc.on('error', (e) => {
-    done();
-    mx.request('window.showBanner', { text: `sessions: não tocou o áudio (${cmd}: ${e.message})` }).catch(() => {});
-  });
-  state.ui.playing = playing;
-  return schedule();
-}
-
 /** Empties the field [id] (a card key or "tell-<key>") and closes the big editor that was showing it. */
 function emptied(id) {
   state.ui.clears[id] = (state.ui.clears[id] || 0) + 1;
@@ -823,10 +697,8 @@ function emptied(id) {
 }
 
 async function answer(key, text, message = false) {
-  stopAudio();
   const { via, title } = await deliver(key, text, { ...wakeIo, links: state.links, sessions: await listSessions(), message, boot: BOOT });
-  delete state.ui.picked[key];
-  delete state.ui.rejecting[key];
+  if (via !== 'manager' && state.links.nodes[key]) delete state.links.nodes[key].asking;
   delete state.ui.writing[key];
   if (via === 'terminal') delete state.ui.images[key];
   emptied(key);
@@ -838,19 +710,6 @@ async function answer(key, text, message = false) {
   }
   const where = via === 'terminal' ? title : 'o gerente (a aba fechou)';
   return mx.request('window.showBanner', { text: `enviado para ${where}` }).catch(() => {});
-}
-
-/** Tira o cartão [key] de "esperam você"/"rodando agora": vai para "terminaram hoje", até o gerente postar outro. */
-function dismiss(key) {
-  const node = state.links.nodes[key];
-  if (!node || !node.card) return null;
-  const now = Date.now();
-  node.card = { ...node.card, state: 'done', dismissed: true, action: null, answered: null, headline: 'Dispensado por você.', at: now, doneAt: now };
-  dropPending(node);
-  delete state.ui.writing[key];
-  delete state.ui.rejecting[key];
-  save();
-  return schedule();
 }
 
 /** Reabre a conversa de um nó cuja aba fechou (com --resume), na pasta e com o nome dele; se a aba está aberta, vai pra ela. */
@@ -913,7 +772,6 @@ async function closeTab(key) {
     state.reporter.undo(h);
     throw e;
   }
-  if (h.key) relay.queue(state.links, h.key, { kind: 'closed', text: 'no painel' });
   save();
   return mx.request('window.showBanner', { text: `fechada e guardada nos relatórios: ${h.name}` }).catch(() => {});
 }
@@ -989,15 +847,6 @@ async function pasteImage(key) {
 async function sendImages(key) {
   const s = await readyTabOf(key);
   await request('terminal.sendText', { tabId: s.id, text: '', submit: true });
-  const node = state.links.nodes[key];
-  const parent = node && state.links.node(node.parent);
-  if (parent) {
-    const n = state.ui.images[key];
-    const text = `[${n} ${n === 1 ? 'imagem' : 'imagens'}]`;
-    const now = Date.now();
-    handOver(node, text, now, true);
-    copy(parent, s.id, bare(s.title), text, now);
-  }
   delete state.ui.images[key];
   delete state.ui.writing[key];
   emptied(key);
@@ -1032,53 +881,20 @@ async function onFree(verb, key, values) {
   return mx.request('window.showBanner', { text: `enviado para ${bare(s.title)}` }).catch(() => {});
 }
 
-/** As ações de um cartão; [values] traz o texto de um campo. */
-async function onCard(verb, key, rest, values) {
+/** The actions of a card; [values] carries the text of a field. */
+async function onCard(verb, key, values) {
   if (String(key).startsWith('@')) return onFree(verb, key, values);
-  const node = state.links.nodes[key];
-  const card = node && node.card;
-  const action = card && card.action;
-  const flip = (bag) => {
-    bag[key] = !bag[key];
-    return schedule();
-  };
   if (verb === 'detail') return openCard(key);
-  if (verb === 'notes') return flip(state.ui.open);
-  if (verb === 'dismiss') return dismiss(key);
-  if (verb === 'reject') return flip(state.ui.rejecting);
-  if (verb === 'write') return flip(state.ui.writing);
-  if (verb === 'tell') return tell(key, values && values.text);
-  if (verb === 'play') return toggleAudio(key, rest[0], Number(rest[1]));
-  if (verb === 'pick') {
-    state.ui.picked[key] = Number(rest[0]);
+  if (verb === 'write') {
+    state.ui.writing[key] = !state.ui.writing[key];
     return schedule();
   }
+  if (verb === 'tell') return tell(key, values && values.text);
   if (verb === 'paste') return pasteImage(key);
   if (verb === 'suggest') return useSuggestion(key);
-  if (verb === 'message') {
-    const text = String((values && values.text) || '').trim();
-    if (!text) return state.ui.images[key] ? sendImages(key) : null;
-    return answer(key, text, true);
-  }
-  if (verb === 'answer') {
-    const text = String((values && values.text) || '').trim();
-    if (!text) return null;
-    return answer(key, state.ui.rejecting[key] ? `Rejeitado: ${text}` : text);
-  }
-  if (!action) return null;
-  if (verb === 'send' && action.kind === 'command' && action.tabId) {
-    await request('terminal.sendText', { tabId: action.tabId, text: action.text, submit: false });
-    return mx.request('session.focus', { tabId: action.tabId });
-  }
-  if (verb === 'copy') {
-    await mx.request('clipboard.write', { text: action.text });
-    return mx.request('window.showBanner', { text: 'comando copiado' }).catch(() => {});
-  }
-  if (verb === 'browse' && action.kind === 'command') return mx.request('window.openUrl', { url: action.text.trim() });
-  const option = (i) => action.options[i] && `${action.options[i].key}: ${action.options[i].label}`;
-  if (verb === 'option') return option(Number(rest[0])) ? answer(key, option(Number(rest[0]))) : null;
-  if (verb === 'use') return state.ui.picked[key] != null && option(state.ui.picked[key]) ? answer(key, option(state.ui.picked[key])) : null;
-  if (verb === 'approve') return answer(key, 'Aprovado.');
+  const text = String((values && values.text) || '').trim();
+  if (verb === 'message') return text ? answer(key, text, true) : state.ui.images[key] ? sendImages(key) : null;
+  if (verb === 'answer') return text ? answer(key, text) : null;
   return null;
 }
 
@@ -1087,41 +903,6 @@ async function openCitedPr(tabId, i) {
   const s = (await listSessions()).find((x) => x.id === tabId);
   const prs = (s && s.facts && s.facts.prs && s.facts.prs.length ? s.facts.prs : ((s && s.reply && s.reply.links) || []).filter((l) => /\/pull\/\d+/.test(l.url || ''))) || [];
   return prs[i] ? mx.request('window.openUrl', { url: prs[i].url }) : null;
-}
-
-/** Um PR achado no transcript da sessão [tabId]. */
-async function openFound(tabId, i) {
-  const s = (await listSessions()).find((x) => x.id === tabId);
-  const link = s && s.reply && s.reply.links && s.reply.links[i];
-  return link ? mx.request('window.openUrl', { url: link.url }) : null;
-}
-
-async function onProof(verb, key, i) {
-  const card = state.links.nodes[key] && state.links.nodes[key].card;
-  const proof = card && card.proof;
-  if (!proof) return null;
-  if (verb === 'pr' && proof.prs[i]) return mx.request('window.openUrl', { url: proof.prs[i].url });
-  if (verb === 'image' && proof.images[i]) {
-    const view = { viewId: IMAGE + key, title: path.basename(proof.images[i].path), data: imageData(key, proof.images, i) };
-    const shown = await mx.request('view.update', view).catch(() => ({ open: false }));
-    if (shown && shown.open !== false) return shown;
-    return mx.request('view.open', { ...view, modal: true, rfw: { library: LIBRARY, root: 'image' } });
-  }
-  return null;
-}
-
-/** A imagem [i] das provas do cartão [key], com o anterior e o próximo (as setas também andam). */
-function imageData(key, images, i) {
-  const at = (j) => (j >= 0 && j < images.length ? `image:${key}:${j}` : '');
-  return {
-    path: images[i].rel,
-    label: `${i + 1} / ${images.length} · ${path.basename(images[i].path)}`,
-    many: images.length > 1,
-    prev: at(i - 1),
-    next: at(i + 1),
-    hasPrev: i > 0,
-    hasNext: i < images.length - 1,
-  };
 }
 
 async function retitle(keys) {
@@ -1133,7 +914,7 @@ async function retitle(keys) {
   }
 }
 
-const CARD_VERBS = ['paste', 'suggest', 'detail', 'notes', 'reject', 'write', 'tell', 'message', 'play', 'pick', 'send', 'copy', 'browse', 'dismiss', 'option', 'use', 'approve', 'answer'];
+const CARD_VERBS = ['paste', 'suggest', 'detail', 'write', 'tell', 'message', 'answer'];
 
 async function onAction(act, values) {
   const [verb, a, b, ...more] = act.split(':');
@@ -1142,9 +923,7 @@ async function onAction(act, values) {
     state.ui.expanded = id && state.ui.expanded !== id ? id : null;
     return schedule();
   }
-  if (CARD_VERBS.includes(verb)) return onCard(verb, a, [b, ...more], values);
-  if (verb === 'pr' || verb === 'image') return onProof(verb, a, Number(b));
-  if (verb === 'url') return openFound(a, Number(b));
+  if (CARD_VERBS.includes(verb)) return onCard(verb, a, values);
   if (verb === 'fpr') return openCitedPr(a, Number(b));
   const links = state.links;
   const titleOf = async (tabId) => ((await mx.request('sessions.list')) || []).find((s) => s.id === tabId)?.title || tabId;
@@ -1168,7 +947,7 @@ async function onAction(act, values) {
   if (verb.startsWith('clean-')) return onCleanup(verb.slice(6), a);
   if (verb === 'doctor-all') return fixAll();
   if (verb === 'sweep') {
-    doctor.sweep(a, links, state.dataDir);
+    doctor.sweep(a, state.dataDir);
     return schedule();
   }
   if (verb === 'panel') return showPanel(a, 'raise');
@@ -1205,7 +984,6 @@ async function onAction(act, values) {
   }
   if (verb === 'unlink') {
     const n = links.nodes[a];
-    relay.forget(links, a);
     links.remove(a);
     save();
     if (n) await mx.request('session.rename', { tabId: n.tabId, title: bare(await titleOf(n.tabId)) }).catch(() => {});
@@ -1213,7 +991,6 @@ async function onAction(act, values) {
     return null;
   }
   if (verb === 'forget') {
-    relay.forget(links, a);
     links.remove(a);
     save();
   }
@@ -1317,7 +1094,7 @@ mx.onNotification('view.action', ({ viewId, action, values }) => {
     onLink(action).catch((e) => mx.log('link', action, e.message));
     return;
   }
-  if (id !== 'sidebar' && id !== PANEL && id !== DOCTOR && id !== CLEANUP && ![CARD, IMAGE].some((p) => id.startsWith(p))) return;
+  if (id !== 'sidebar' && id !== PANEL && id !== DOCTOR && id !== CLEANUP && !id.startsWith(CARD)) return;
   const act = String(action === 'act' ? (values && (values.a || values.action)) || '' : action || (values && values.action) || '');
   onAction(act, values).catch((e) => {
     mx.log('ação', act, e.message);
@@ -1327,26 +1104,7 @@ mx.onNotification('view.action', ({ viewId, action, values }) => {
 
 /** Rodando and Sua vez change with time alone (a turn without its Stop hook, the wait clock, the paradas group): look again every 30 s. */
 setInterval(() => {
-  if (state.lastSessions.some((s) => s.kind === 'claude' && isOpen(s)) || Object.values(state.links.nodes).some((n) => (n.events || []).some((e) => !relay.isPassive(e)))) schedule();
+  if (state.lastSessions.some((s) => s.kind === 'claude' && isOpen(s))) schedule();
 }, 30 * 1000).unref();
-
-/** The CI badge of the PRs in the cards follows gh, with no model call. */
-async function pollCi() {
-  if (state.polling || !state.file) return;
-  state.polling = true;
-  try {
-    if (await ci.poll(state.links, exec, state.ciAsked)) {
-      writeLinks();
-      schedule();
-    }
-  } catch (e) {
-    mx.log('ci:', e.message);
-  } finally {
-    state.polling = false;
-  }
-}
-
-setInterval(pollCi, 60 * 1000).unref();
-setTimeout(pollCi, 5000).unref();
 
 mx.start();

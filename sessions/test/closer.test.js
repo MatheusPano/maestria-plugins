@@ -7,7 +7,7 @@ const closer = require('../lib/closer');
 
 const NOW = Date.parse('2026-12-09T15:00:00Z');
 const MIN = 60 * 1000;
-const PR = (n, state) => ({ url: `https://github.com/o/r/pull/${n}`, label: `#${n}`, state, ci: 'ok' });
+const PR = (n, state) => ({ url: `https://github.com/o/r/pull/${n}`, label: `#${n}`, state, ci: 'ok', own: true });
 const merged = { prs: [PR(1, 'MERGED')], stopAt: NOW - 5 * MIN, lastEventAt: NOW - 5 * MIN };
 const finished = { prs: [], task: { number: 'TASK#7', state: 'FINISHED' }, stopAt: NOW - 5 * MIN, lastEventAt: NOW - 5 * MIN };
 

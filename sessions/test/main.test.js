@@ -60,29 +60,37 @@ Module._load = load;
 
 const tick = () => new Promise((r) => setTimeout(r, 20));
 
-test('um cartão já respondido (action null) ainda manda a resposta nova pro terminal', async () => {
+/** Puts [tabIds] under the manager tab [boss], as the sidebar menu does ("tornar gerente", "ligar ao gerente"); returns the node keys by tab. */
+async function linkUnder(dataDir, boss, tabIds) {
+  const side = (a) => handlers.note['view.action']({ viewId: 'sidebar', action: a });
+  const read = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
+  const key = (tab) => Object.keys(read()).find((k) => read()[k].tabId === tab);
+  side(`manager:${boss}`);
+  await tick();
+  for (const t of tabIds) {
+    side(`link:${key(boss)}:${t}`);
+    await tick();
+  }
+  return Object.fromEntries([boss, ...tabIds].map((t) => [t, key(t)]));
+}
+
+/** A fresh data folder with "w" under the manager "g". */
+async function fresh() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
   handlers.req.initialize({ dataDir });
-  await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'needs_you', action: { kind: 'question', text: 'sigo?', options: [{ label: 'sim' }] } } });
-  const nodes = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
-  const key = Object.keys(nodes).find((k) => nodes[k].tabId === 'w');
-  const act = (a, extra = {}) => handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a, ...extra } });
-  const sent = () => calls.filter(([m]) => m === 'terminal.sendText').map(([, p]) => [p.tabId, p.text]);
-  act(`option:${key}:0`);
-  await tick();
-  const after = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes[key].card;
-  assert.equal(after.action, null);
-  assert.equal(after.answered.text, 'A: sim');
-  act(`answer:${key}`, { text: '  e agora o backend  ' });
-  await tick();
-  assert.deepEqual(sent(), [['w', 'A: sim'], ['w', 'e agora o backend']]);
-});
+  const keys = await linkUnder(dataDir, 'g', ['w']);
+  return { dataDir, keys, read: () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes };
+}
 
 test('depois de abrir o painel, os refresh mandam só os dados (o template de novo zera a rolagem)', async () => {
+  const { keys } = await fresh();
   const panels = () => calls.filter(([m, p]) => (m === 'view.open' || m === 'view.update') && p.viewId === 'painel');
-  await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'working', headline: 'de novo' } });
+  const mark = calls.length;
+  handlers.note['view.action']({ viewId: 'sidebar', action: `panel:${keys.g}` });
   await new Promise((r) => setTimeout(r, 400));
-  const all = panels();
+  handlers.note.event({ type: 'session.changed' });
+  await new Promise((r) => setTimeout(r, 400));
+  const all = panels().filter((x) => calls.indexOf(x) >= mark);
   const first = all.findIndex(([, p]) => p.rfw);
   assert.ok(first >= 0);
   const later = all.slice(first + 1);
@@ -93,14 +101,10 @@ test('depois de abrir o painel, os refresh mandam só os dados (o template de no
   }
 });
 
-test('a caixa do topo manda direto pro gerente e a do cartão feito abre e fecha', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-  handlers.req.initialize({ dataDir });
-  await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', doneBecause: 'PR mergeado' } });
-  const nodes = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
-  const g = Object.keys(nodes).find((k) => nodes[k].tabId === 'g');
+test('a caixa do topo manda direto pro gerente', async () => {
+  const { keys } = await fresh();
   const before = calls.length;
-  handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `tell:${g}`, text: '  como está o ceph?  ' } });
+  handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `tell:${keys.g}`, text: '  como está o ceph?  ' } });
   await tick();
   const sent = calls.slice(before).filter(([m]) => m === 'terminal.sendText').map(([, p]) => [p.tabId, p.text, p.submit]);
   assert.deepEqual(sent, [['g', 'como está o ceph?', true]]);
@@ -158,40 +162,21 @@ test('a new manager starts on the configured model: /model first, then the brief
   }
 });
 
-test('mensagem pela caixa de um cartão de comando chega na aba e passa a vez para a sessão', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-  handlers.req.initialize({ dataDir });
-  await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'needs_you', headline: 'rode isso', action: { kind: 'command', text: 'make deploy' } } });
-  const read = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
-  const key = Object.keys(read()).find((k) => read()[k].tabId === 'w');
+test('a message from the card box reaches the tab and writes nothing on the node', async () => {
+  const { keys, read } = await fresh();
   const before = calls.length;
-  handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `message:${key}`, text: 'olha os logs antes' } });
+  handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `message:${keys.w}`, text: 'olha os logs antes' } });
   await tick();
   assert.deepEqual(calls.slice(before).filter(([m]) => m === 'terminal.sendText').map(([, p]) => [p.tabId, p.text]), [['w', 'olha os logs antes']]);
-  const card = read()[key].card;
-  assert.deepEqual([card.state, card.headline, card.action, card.answered.text, card.answered.message], ['working', 'Você escreveu: olha os logs antes', null, 'olha os logs antes', true]);
+  assert.deepEqual(Object.keys(read()[keys.w]).sort(), ['color', 'manager', 'name', 'parent', 'seenAt', 'sessionId', 'tabId']);
 });
 
-test('cartão de comando com um link: o cartão abre o link no navegador em vez de mandar para a aba', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-  handlers.req.initialize({ dataDir });
-  const url = 'https://github.com/cefis/x/compare/main...feature/TASK%2389380?expand=1';
-  await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'needs_you', headline: 'abra o PR', action: { kind: 'command', text: url, tabId: 'w' } } });
-  const nodes = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
-  const key = Object.keys(nodes).find((k) => nodes[k].tabId === 'w');
-  const before = calls.length;
-  handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `browse:${key}` } });
-  await tick();
-  assert.deepEqual(calls.slice(before).filter(([m]) => m === 'window.openUrl' || m === 'terminal.sendText').map(([m, p]) => [m, p.url]), [['window.openUrl', url]]);
-});
-
-test('um painel só: trocar de gerente atualiza o mesmo painel, e o cartão de outro gerente não o tira de quem você olha', async () => {
+test('um painel só: trocar de gerente atualiza o mesmo painel, e outra árvore não o tira de quem você olha', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
   handlers.req.initialize({ dataDir });
   sessions.push({ id: 'h', kind: 'claude', title: 'h', status: 'idle' }, { id: 'h2', kind: 'claude', title: 'h2', status: 'tool' });
   try {
-    await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'working' } });
-    await tick();
+    await linkUnder(dataDir, 'g', ['w']);
     const nodes = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
     const keyOf = (tab) => Object.keys(nodes()).find((k) => nodes()[k].tabId === tab);
     const shown = () => {
@@ -201,9 +186,9 @@ test('um painel só: trocar de gerente atualiza o mesmo painel, e o cartão de o
     handlers.note['view.action']({ viewId: 'sidebar', action: `panel:${keyOf('g')}` });
     await new Promise((r) => setTimeout(r, 400));
     assert.equal(shown(), 'g');
-    await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'h', args: { tabId: 'h2', state: 'working' } });
+    await linkUnder(dataDir, 'h', ['h2']);
     await new Promise((r) => setTimeout(r, 400));
-    assert.equal(shown(), 'g');
+    assert.equal(shown(), 'g', 'a new tree does not take the panel from the one you look at');
     const before = calls.length;
     handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `switch:${keyOf('h')}` } });
     await new Promise((r) => setTimeout(r, 400));
@@ -242,18 +227,6 @@ test('o painel abre em todas as conversas e manda mensagem a uma sem gerente', a
   }
 });
 
-test('dispensar um cartão leva ele para Feito, sem ação, até o gerente postar outro', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-  handlers.req.initialize({ dataDir });
-  await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'needs_you', headline: 'responda na aba', action: { kind: 'question', text: 'A ou B?' } } });
-  const read = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
-  const key = Object.keys(read()).find((k) => read()[k].tabId === 'w');
-  handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `dismiss:${key}` } });
-  await tick();
-  const card = read()[key].card;
-  assert.deepEqual([card.state, card.action, card.headline], ['done', null, 'Dispensado por você.']);
-});
-
 test('as ações do menu da lateral chegam ao que fazem: "ligar ao gerente" pendura a sessão solta no gerente', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
   handlers.req.initialize({ dataDir });
@@ -280,7 +253,8 @@ test('links.json estragado: fica guardado ao lado e a cópia da última subida a
   handlers.req.initialize({ dataDir });
   const kept = fs.readdirSync(dataDir).filter((f) => f.startsWith('links.json.estragado-'));
   assert.equal(kept.length, 1);
-  await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'working' } });
+  handlers.note['view.action']({ viewId: 'sidebar', action: 'link:n1:w' });
+  await tick();
   const nodes = JSON.parse(fs.readFileSync(file, 'utf8')).nodes;
   assert.equal(nodes.n1.name, 'g');
   assert.equal(Object.values(nodes).find((n) => n.tabId === 'w').parent, 'n1');
@@ -310,16 +284,18 @@ test('retomar uma sessão fechada reabre a conversa com --resume, na pasta e com
   assert.match(after.find(([m]) => m === 'window.showBanner')[1].text, /não retoma/);
 });
 
-test('o diagnóstico abre pela lateral e "arrumar tudo" só faz o automático', async () => {
+test('o diagnóstico abre pela lateral e "arrumar tudo" só faz o automático; o links.json de antes perde o cartão na subida', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
   fs.mkdirSync(path.join(dataDir, 'proof'));
   fs.writeFileSync(path.join(dataDir, 'proof', 'solta.png'), 'x');
   fs.writeFileSync(path.join(dataDir, 'links.json'), JSON.stringify({ nodes: {
-    n1: { tabId: 'g', name: 'g', manager: true, color: 'red', parent: null },
+    n1: { tabId: 'g', name: 'g', manager: true, color: 'red', parent: null, events: [{ kind: 'turn', key: 'n3', at: 1 }], relayedAt: 1 },
     n2: { tabId: 'fechou', name: 'vazia', color: 'red', parent: 'n1' },
-    n3: { tabId: 'outra', name: 'parada', color: 'red', parent: 'n1', card: { state: 'needs_you', headline: 'x', at: 1 } },
+    n3: { tabId: 'w', name: 'parada', color: 'red', parent: 'n1', card: { state: 'needs_you', headline: 'x', at: 1 } },
   }, seq: 3 }));
   handlers.req.initialize({ dataDir });
+  const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8'));
+  assert.deepEqual([saved.v, Object.keys(saved.nodes.n1).sort(), 'card' in saved.nodes.n3], [2, ['color', 'manager', 'name', 'parent', 'tabId'], false]);
   const before = calls.length;
   handlers.note['view.action']({ viewId: 'sidebar', action: 'doctor' });
   await tick();
@@ -330,22 +306,15 @@ test('o diagnóstico abre pela lateral e "arrumar tudo" só faz o automático', 
   await tick();
   const nodes = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
   assert.deepEqual(Object.keys(nodes), ['n1', 'n3']);
-  assert.equal(nodes.n3.card.state, 'needs_you');
   assert.deepEqual(fs.readdirSync(path.join(dataDir, 'proof')), []);
 });
 
-test('um link maestria:// clicado abre o painel do gerente e o cartão da sessão; sessions_card devolve o link', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-  handlers.req.initialize({ dataDir });
-  const res = await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'needs_you', headline: 'olha' } });
-  const out = JSON.parse(res.content[0].text);
-  assert.deepEqual([out.link, out.panel], ['maestria://maestria.sessions/card/w', 'maestria://maestria.sessions/panel/g']);
-  const nodes = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
-  const key = Object.keys(nodes).find((k) => nodes[k].tabId === 'w');
+test('um link maestria:// clicado abre o painel do gerente e o cartão da sessão', async () => {
+  const { keys } = await fresh();
   const before = calls.length;
   handlers.note['view.action']({ viewId: 'link', action: 'card/w', values: { tabId: 'g' } });
   await tick();
-  const card = calls.slice(before).find(([m, p]) => m === 'view.open' && p.viewId === `cartao:${key}`);
+  const card = calls.slice(before).find(([m, p]) => m === 'view.open' && p.viewId === `cartao:${keys.w}`);
   assert.ok(card, 'abriu o cartão');
   const mark = calls.length;
   handlers.note['view.action']({ viewId: 'link', action: 'card/sumiu', values: {} });
@@ -353,134 +322,70 @@ test('um link maestria:// clicado abre o painel do gerente e o cartão da sessã
   assert.match(calls.slice(mark).find(([m]) => m === 'window.showBanner')[1].text, /não está mais na árvore/);
 });
 
-test('o que você digita direto numa sessão não acorda o gerente: vai no próximo sessions_list; a mensagem mandada pelo painel não conta como digitada', async () => {
-  const relay = require('../lib/relay');
-  const was = { ...relay.limits };
-  relay.limits.quiet = 0;
-  relay.limits.gap = 0;
-  try {
-    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-    handlers.req.initialize({ dataDir });
-    await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'working' } });
-    const nodes = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
-    const key = Object.keys(nodes).find((k) => nodes[k].tabId === 'w');
-    const hook = (name, payload) => handlers.note.event({ type: 'hook', tabId: 'w', name, payload });
-    handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `message:${key}`, text: 'pelo painel' } });
+test('a session asks its manager, which wakes only for that; the manager answer, the panel box or what you type in the session clears the question; a background task does not', async () => {
+  const { keys, read } = await fresh();
+  const hook = (name, payload) => handlers.note.event({ type: 'hook', tabId: 'w', name, payload });
+  const toManager = (from) => calls.slice(from).filter(([m, p]) => m === 'terminal.sendText' && p.tabId === 'g').map(([, p]) => p.text);
+  const ask = async (question) => {
+    const call = handlers.req['tool.call']({ tool: 'sessions_ask_manager', tabId: 'w', args: { question } });
     await tick();
-    hook('UserPromptSubmit', { prompt: 'pelo painel' });
-    await handlers.req['tool.call']({ tool: 'sessions_send', tabId: 'g', args: { tabId: 'w', text: 'Corrija o CI.\nDepois avise.' } });
-    hook('UserPromptSubmit', { prompt: '<pasted_content id="ab12">\nCorrija o CI.\nDepois avise.\n</pasted_content id="ab12">' });
-    hook('UserPromptSubmit', { prompt: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>' });
-    const read = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes[key].card;
-    assert.equal(read().answered.text, 'pelo painel');
-    hook('UserPromptSubmit', { prompt: 'usa a v2 da API' });
-    assert.deepEqual([read().state, read().headline, read().answered.text], ['working', 'Você escreveu: usa a v2 da API', 'usa a v2 da API']);
-    const before = calls.length;
-    await new Promise((r) => setTimeout(r, 900));
-    const toManager = calls.slice(before).filter(([m, p]) => m === 'terminal.sendText' && p.tabId === 'g').map(([, p]) => p.text);
-    assert.deepEqual(toManager, []);
-    const listed = JSON.parse((await handlers.req['tool.call']({ tool: 'sessions_list', tabId: 'g', args: {} })).content[0].text).events;
-    assert.deepEqual(listed, ['- O usuário escreveu direto para "w": "usa a v2 da API"']);
-  } finally {
-    Object.assign(relay.limits, was);
-  }
-});
+    handlers.note.event({ type: 'hook', tabId: 'g', name: 'UserPromptSubmit', payload: { prompt: toManager(0).pop() } });
+    return JSON.parse((await call).content[0].text);
+  };
+  const before = calls.length;
+  hook('Stop', {});
+  hook('StopFailure', { error: 'rate_limit' });
+  handlers.note.event({ type: 'session.changed' });
+  await new Promise((r) => setTimeout(r, 900));
+  assert.deepEqual(toManager(before), [], 'a stop, an error or a closed tab no longer wakes the manager');
+  assert.deepEqual(await ask('A ou B?'), { manager: 'g', delivered: true });
+  assert.deepEqual(toManager(before), ['[sessions] w (tabId w) asks: A ou B?\nAnswer with sessions_send to tabId w.']);
+  assert.equal(read()[keys.w].asking.text, 'A ou B?');
+  const again = await handlers.req['tool.call']({ tool: 'sessions_ask_manager', tabId: 'w', args: { question: 'e C?' } });
+  assert.equal(again.isError, true);
 
-test('se o aviso ao gerente falha, a fila volta e sai na próxima', async () => {
-  const relay = require('../lib/relay');
-  const was = { ...relay.limits };
-  relay.limits.quiet = 0;
-  relay.limits.gap = 0;
-  try {
-    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-    handlers.req.initialize({ dataDir });
-    await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'working' } });
-    const realRequest = fake.request;
-    let fail = true;
-    fake.request = async (m, p) => {
-      if (m === 'terminal.sendText' && p.tabId === 'g' && fail) {
-        fail = false;
-        throw new Error('aba sumiu');
-      }
-      return realRequest(m, p);
-    };
-    try {
-      handlers.note.event({ type: 'hook', tabId: 'w', name: 'StopFailure', payload: { error: 'segunda tentativa' } });
-      const before = calls.length;
-      await new Promise((r) => setTimeout(r, 900));
-      handlers.note.event({ type: 'hook', tabId: 'g', name: 'Stop', payload: {} });
-      await new Promise((r) => setTimeout(r, 500));
-      const got = calls.slice(before).filter(([m, p]) => m === 'terminal.sendText' && p.tabId === 'g').map(([, p]) => p.text);
-      assert.equal(got.length, 1);
-      assert.match(got[0], /segunda tentativa/);
-    } finally {
-      fake.request = realRequest;
-    }
-  } finally {
-    Object.assign(relay.limits, was);
-  }
-});
+  hook('UserPromptSubmit', { prompt: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>' });
+  assert.equal(read()[keys.w].asking.text, 'A ou B?', 'a background task is not you typing');
+  hook('UserPromptSubmit', { prompt: 'usa a v2 da API' });
+  assert.equal(read()[keys.w].asking, undefined, 'you answered in the session');
 
-test('a imagem da prova abre com anterior e próxima, e andar troca a mesma janela', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-  handlers.req.initialize({ dataDir });
-  const shots = ['a.png', 'b.png'].map((n) => {
-    const f = path.join(dataDir, n);
-    fs.writeFileSync(f, Buffer.from('89504e470d0a1a0a', 'hex'));
-    return f;
-  });
-  await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'needs_you', headline: 'olha', proof: { images: shots } } });
-  const nodes = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
-  const key = Object.keys(nodes).find((k) => nodes[k].tabId === 'w');
-  const views = () => calls.filter(([m, p]) => (m === 'view.open' || m === 'view.update') && String(p.viewId).startsWith('imagem:'));
-  const before = views().length;
-  queue['view.update'] = [{ open: false }];
-  handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `image:${key}:0` } });
+  await ask('e B?');
+  handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `answer:${keys.w}`, text: 'B' } });
   await tick();
-  const [m, first] = views().slice(before).pop();
-  assert.equal(m, 'view.open');
-  assert.equal(first.data.label, '1 / 2 · a.png');
-  assert.equal(first.data.prev, '');
-  assert.equal(first.data.next, `image:${key}:1`);
-  handlers.note['view.action']({ viewId: `imagem:${key}`, action: 'act', values: { a: first.data.next } });
+  assert.equal(read()[keys.w].asking, undefined, 'you answered from the panel');
+
+  await ask('e C?');
+  const send = handlers.req['tool.call']({ tool: 'sessions_send', tabId: 'g', args: { tabId: 'w', text: 'Corrija o CI.\nDepois avise.' } });
   await tick();
-  const [m2, second] = views().pop();
-  assert.equal(m2, 'view.update');
-  assert.equal(second.data.label, '2 / 2 · b.png');
-  assert.equal(second.data.hasNext, false);
+  hook('UserPromptSubmit', { prompt: '<pasted_content id="ab12">\nCorrija o CI.\nDepois avise.\n</pasted_content id="ab12">' });
+  assert.equal(JSON.parse((await send).content[0].text).delivered, true);
+  assert.equal(read()[keys.w].asking, undefined, 'the manager answered');
+  const listed = JSON.parse((await handlers.req['tool.call']({ tool: 'sessions_list', tabId: 'g', args: {} })).content[0].text);
+  assert.deepEqual(Object.keys(listed), ['sessions']);
 });
 
 test('o primeiro prompt de uma sessão aberta pelo gerente (sessions_open) não conta como digitado pelo usuário', async () => {
-  const relay = require('../lib/relay');
-  const was = { ...relay.limits };
-  relay.limits.quiet = 0;
-  relay.limits.gap = 0;
-  try {
-    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-    handlers.req.initialize({ dataDir });
-    queue['session.openClaude'] = [{ tabId: 'n' }];
-    await handlers.req['tool.call']({ tool: 'sessions_open', tabId: 'g', cwd: os.tmpdir(), args: { cwd: os.tmpdir(), name: 'nova', prompt: 'Investigue a queda das 07:38.' } });
-    const nodes = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
-    const key = Object.keys(nodes()).find((k) => nodes()[k].tabId === 'n');
-    assert.ok(key);
-    handlers.note.event({ type: 'hook', tabId: 'n', name: 'UserPromptSubmit', payload: { prompt: 'Investigue a queda das 07:38.' } });
-    const before = calls.length;
-    await new Promise((r) => setTimeout(r, 900));
-    assert.equal(calls.slice(before).filter(([m, p]) => m === 'terminal.sendText' && p.tabId === 'g').length, 0);
-    assert.equal(nodes()[key].card, undefined);
-    handlers.note.event({ type: 'hook', tabId: 'n', name: 'UserPromptSubmit', payload: { prompt: 'valeu' } });
-    assert.equal(nodes()[key].card, undefined);
-  } finally {
-    Object.assign(relay.limits, was);
-  }
-});
-
-test('mandar só as imagens coladas pela caixa do cartão passa a vez para a sessão e deixa a cópia para o gerente', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
   handlers.req.initialize({ dataDir });
-  await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'needs_you', headline: 'manda o print' } });
+  queue['session.openClaude'] = [{ tabId: 'n' }];
+  await handlers.req['tool.call']({ tool: 'sessions_open', tabId: 'g', cwd: os.tmpdir(), args: { cwd: os.tmpdir(), name: 'nova', prompt: 'Investigue a queda das 07:38.' } });
   const nodes = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
-  const key = Object.keys(nodes()).find((k) => nodes()[k].tabId === 'w');
+  const key = Object.keys(nodes()).find((k) => nodes()[k].tabId === 'n');
+  assert.ok(key);
+  const pending = [{ text: 'guardada', at: Date.now() }];
+  const raw = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8'));
+  raw.nodes[key].pending = pending;
+  fs.writeFileSync(path.join(dataDir, 'links.json'), JSON.stringify(raw));
+  handlers.req.initialize({ dataDir });
+  handlers.note.event({ type: 'hook', tabId: 'n', name: 'UserPromptSubmit', payload: { prompt: 'Investigue a queda das 07:38.' } });
+  assert.deepEqual(nodes()[key].pending, pending);
+  handlers.note.event({ type: 'hook', tabId: 'n', name: 'UserPromptSubmit', payload: { prompt: 'valeu' } });
+  assert.equal(nodes()[key].pending, undefined);
+});
+
+test('mandar só as imagens coladas pela caixa do cartão manda o prompt da aba como está', async () => {
+  const { keys } = await fresh();
+  const key = keys.w;
   const act = (a, extra = {}) => handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a, ...extra } });
   const before = calls.length;
   act(`paste:${key}`);
@@ -491,67 +396,6 @@ test('mandar só as imagens coladas pela caixa do cartão passa a vez para a ses
   await tick();
   const mine = calls.slice(before).filter(([m]) => m === 'terminal.pasteClipboard' || m === 'terminal.sendText').map(([m, p]) => [m, p.tabId, p.text]);
   assert.deepEqual(mine, [['terminal.pasteClipboard', 'w', undefined], ['terminal.pasteClipboard', 'w', undefined], ['terminal.sendText', 'w', '']]);
-  const card = nodes()[key].card;
-  assert.deepEqual([card.state, card.headline], ['working', 'Você escreveu: [2 imagens]']);
-  const inbox = Object.values(nodes()).find((n) => n.tabId === 'g').inbox;
-  assert.equal(inbox[inbox.length - 1].text, '[2 imagens]');
-});
-
-test('o aviso ao gerente espera ele sair da pergunta e vai uma vez só, com tudo o que juntou', async () => {
-  const relay = require('../lib/relay');
-  const was = { ...relay.limits };
-  relay.limits.quiet = 0;
-  relay.limits.gap = 0;
-  const g = sessions[0];
-  try {
-    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-    handlers.req.initialize({ dataDir });
-    await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'working' } });
-    const toManager = (from) => calls.slice(from).filter(([m, p]) => m === 'terminal.sendText' && p.tabId === 'g').map(([, p]) => p.text);
-    const hook = (tabId, name, payload = {}) => handlers.note.event({ type: 'hook', tabId, name, payload });
-    const before = calls.length;
-    Object.assign(g, { status: 'waitingAnswer', needsYou: true });
-    hook('w', 'StopFailure', { error: 'primeira' });
-    hook('w', 'StopFailure', { error: 'segunda' });
-    await new Promise((r) => setTimeout(r, 700));
-    assert.deepEqual(toManager(before), []);
-    Object.assign(g, { status: 'idle', needsYou: false });
-    hook('g', 'Stop');
-    await new Promise((r) => setTimeout(r, 700));
-    hook('g', 'Stop');
-    await new Promise((r) => setTimeout(r, 700));
-    const got = toManager(before);
-    assert.equal(got.length, 1);
-    assert.match(got[0], /primeira[\s\S]*segunda/);
-  } finally {
-    Object.assign(g, { status: 'idle', needsYou: false });
-    Object.assign(relay.limits, was);
-  }
-});
-
-test('com a pergunta ainda aberta nos hooks, o aviso não é digitado nem quando a Maestria mostra o gerente parado', async () => {
-  const relay = require('../lib/relay');
-  const was = { ...relay.limits };
-  relay.limits.quiet = 0;
-  relay.limits.gap = 0;
-  try {
-    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-    handlers.req.initialize({ dataDir });
-    await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'working' } });
-    const toManager = (from) => calls.slice(from).filter(([m, p]) => m === 'terminal.sendText' && p.tabId === 'g').length;
-    const hook = (tabId, name, payload = {}) => handlers.note.event({ type: 'hook', tabId, name, payload });
-    const before = calls.length;
-    hook('g', 'PreToolUse', { tool_name: 'AskUserQuestion' });
-    hook('g', 'PostToolUse', { tool_name: 'Read' });
-    hook('w', 'StopFailure', { error: 'enquanto ele pergunta' });
-    await new Promise((r) => setTimeout(r, 700));
-    assert.equal(toManager(before), 0);
-    hook('g', 'PostToolUse', { tool_name: 'AskUserQuestion' });
-    await new Promise((r) => setTimeout(r, 700));
-    assert.equal(toManager(before), 1);
-  } finally {
-    Object.assign(relay.limits, was);
-  }
 });
 
 test('the card buttons go to the tab, and a menu choice arrives as values.action', async () => {
@@ -568,60 +412,14 @@ test('the card buttons go to the tab, and a menu choice arrives as values.action
   assert.deepEqual(calls.slice(before).filter(([m]) => m === 'session.focus').pop(), ['session.focus', { tabId: 'g' }], 'a menu choice arrives as values.action');
 });
 
-test('responder a pergunta ou a permissão na própria aba tira da coluna na hora o cartão que só apontava pra aba; o que pede outra coisa fica', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-  handlers.req.initialize({ dataDir });
-  const card = (args) => handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'needs_you', ...args } });
-  const read = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
-  const w = sessions.find((s) => s.id === 'w');
-  const hook = (name, payload) => handlers.note.event({ type: 'hook', tabId: 'w', name, payload });
-  await card({ headline: 'PR #12 aberto, falta o merge' });
-  const key = Object.keys(read()).find((k) => read()[k].tabId === 'w');
-  hook('PreToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'q0' });
-  hook('PostToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'q0' });
-  assert.equal(read()[key].card.headline, 'PR #12 aberto, falta o merge', 'o cartão postado com a aba parada não é sobre a pergunta');
-  w.status = 'waitingAnswer';
-  try {
-    await card({ headline: 'responda na aba' });
-    hook('PostToolUse', { tool_name: 'Read', tool_use_id: 'r1' });
-    assert.equal(read()[key].card.state, 'needs_you');
-    hook('PreToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'q1' });
-    hook('PostToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'q1' });
-    assert.deepEqual([read()[key].card.state, read()[key].card.headline], ['working', 'Você respondeu na aba.']);
-
-    await card({ headline: 'libera o push' });
-    hook('PreToolUse', { tool_name: 'Bash', tool_use_id: 'b1' });
-    hook('PostToolUse', { tool_name: 'Bash', tool_use_id: 'b1' });
-    hook('Notification', { notification_type: 'permission_prompt', message: 'atrasada' });
-    hook('PostToolUse', { tool_name: 'Read', tool_use_id: 'r2' });
-    assert.equal(read()[key].card.state, 'needs_you', 'a notificação que chega depois da ferramenta não vale para a próxima');
-    hook('PreToolUse', { tool_name: 'Bash', tool_use_id: 'b2' });
-    hook('Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
-    hook('PostToolUse', { tool_name: 'Bash', tool_use_id: 'b2' });
-    assert.equal(read()[key].card.state, 'working');
-
-    await card({ action: { kind: 'approve', text: 'mergear o PR #12?' } });
-    hook('PreToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'q2' });
-    hook('PostToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'q2' });
-    assert.deepEqual([read()[key].card.state, read()[key].card.action.kind], ['needs_you', 'approve']);
-  } finally {
-    w.status = 'idle';
-  }
-});
-
-test('o turno da sessão fica gravado no nó e no cartão: a aba que some no meio dele vira interrompida', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-  handlers.req.initialize({ dataDir });
-  await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'working', headline: 'build' } });
-  const read = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
-  const key = Object.keys(read()).find((k) => read()[k].tabId === 'w');
+test('o turno da sessão fica gravado no nó, e sobrevive ao reinício do plugin', async () => {
+  const { keys, read } = await fresh();
+  const key = keys.w;
   const hook = (name, payload = {}) => handlers.note.event({ type: 'hook', tabId: 'w', name, payload });
   hook('UserPromptSubmit', { prompt: 'roda o build' });
-  assert.deepEqual([read()[key].busy, read()[key].card.busy], [true, true]);
-  await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'working', headline: 'build 2' } });
-  assert.equal(read()[key].card.busy, true);
+  assert.equal(read()[key].busy, true);
   hook('Stop');
-  assert.deepEqual([read()[key].busy, read()[key].card.busy], [false, false]);
+  assert.equal(read()[key].busy, false);
 
   hook('UserPromptSubmit', { prompt: 'de novo' });
   hook('PostToolUseFailure', { tool_name: 'Bash', is_interrupt: true });
@@ -654,7 +452,7 @@ test('o turno da sessão fica gravado no nó e no cartão: a aba que some no mei
   }
   assert.equal(read()[key].busy, true, '"ready" no meio do turno (auto-compact) não encerra o turno');
   await later();
-  assert.deepEqual([read()[key].busy, read()[key].card.busy], [false, false], 'parada há mais de 30 s depois do pedido (Esc pensando) não está no turno');
+  assert.equal(read()[key].busy, false, 'parada há mais de 30 s depois do pedido (Esc pensando) não está no turno');
 });
 
 test('a closed tab goes to the reports: in the tab itself, from the panel (without repeating), and comes back with resume', async () => {
@@ -730,9 +528,9 @@ test('a conversation that concluded by fact closes its tab by itself, writes the
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-cwd-'));
   const started = new Date(Date.now() - 3600 * 1000).toISOString();
   const tab = (id, extra = {}) => ({ id, kind: 'claude', title: `TASK#${id.slice(1)} ${id}`, status: 'idle', sessionId: `s-${id}`, cwd: home, startedAt: started, ...extra });
-  const tabs = [tab('c1'), tab('c2'), tab('c3'), tab('c4', { focused: true }), tab('c5', { status: 'tool' })];
+  const tabs = [tab('c1'), tab('c2'), tab('c3'), tab('c4', { focused: true }), tab('c5', { status: 'tool' }), tab('c6')];
   const pr = (n) => `https://github.com/o/r/pull/${n}`;
-  fs.writeFileSync(ghStates, JSON.stringify({ [pr(1)]: 'MERGED', [pr(2)]: 'MERGED', [pr(3)]: 'OPEN', [pr(4)]: 'MERGED', [pr(5)]: 'MERGED' }));
+  fs.writeFileSync(ghStates, JSON.stringify({ [pr(1)]: 'MERGED', [pr(2)]: 'MERGED', [pr(3)]: 'OPEN', [pr(4)]: 'MERGED', [pr(5)]: 'MERGED', [pr(6)]: 'MERGED' }));
   sessions.push(...tabs);
   try {
     await changed();
@@ -740,12 +538,13 @@ test('a conversation that concluded by fact closes its tab by itself, writes the
     for (const [i, t] of tabs.entries()) {
       const hook = (name, payload) => handlers.note.event({ type: 'hook', tabId: t.id, name, payload: { session_id: t.sessionId, ...payload } });
       hook('UserPromptSubmit', { prompt: `abre o PR ${i + 1}` });
+      if (t.id !== 'c6') hook('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'gh pr create --fill' }, tool_response: { stdout: `${pr(i + 1)}\n` } });
       if (t.id !== 'c5') hook('Stop', { last_assistant_message: `PR aberto: ${pr(i + 1)}` });
     }
     await new Promise((r) => setTimeout(r, 600));
     await changed();
     const after = calls.slice(mark);
-    assert.deepEqual(after.filter(([m]) => m === 'session.close').map(([, p]) => p.tabId), ['c1', 'c2'], 'open PR, focused tab and running turn stay');
+    assert.deepEqual(after.filter(([m]) => m === 'session.close').map(([, p]) => p.tabId), ['c1', 'c2'], 'open PR, focused tab, running turn and a merged PR it only cited stay');
     assert.deepEqual(after.filter(([m]) => m === 'window.notify').map(([, p]) => p.title), ['2 sessões concluídas, abas fechadas']);
     assert.deepEqual(reportLines(dataDir).filter((h) => h.by === 'sozinha: concluiu').map((h) => [h.tabId, h.outcome]).sort(), [['c1', 'done'], ['c2', 'done']]);
     for (const t of tabs.slice(0, 2)) sessions.splice(sessions.indexOf(t), 1);
@@ -758,6 +557,7 @@ test('a conversation that concluded by fact closes its tab by itself, writes the
     const cards = Object.fromEntries(shown.cols.flatMap((c) => c.cards).map((c) => [c.key, c]));
     assert.deepEqual([cards['@c3'].state, cards['@c3'].reason, cards['@c3'].asked, cards['@c3'].prs.map((p) => p.label)], ['yours', 'revisar/mergear PR #3', 'abre o PR 3', ['#3']]);
     assert.deepEqual([cards['@c5'].state, cards['@c5'].badge], ['running', 'Rodando']);
+    assert.deepEqual([cards['@c6'].reasonCode, cards['@c6'].prs.map((p) => p.label)], ['turn', ['#6 mergeado']], 'a PR it did not create is listed, not its reason');
     assert.equal(cards['@c1'], undefined, 'what closed left the board');
   } finally {
     for (const t of tabs) if (sessions.includes(t)) sessions.splice(sessions.indexOf(t), 1);
@@ -778,7 +578,8 @@ test('the cleanup opens with the default groups picked, changes the time, unpick
   };
   const last = (viewId) => calls.filter(([m, p]) => (m === 'view.open' || m === 'view.update') && p.viewId === viewId).pop()[1].data;
   try {
-    await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'p3', state: 'needs_you', headline: 'PR #40 esperando revisão' } });
+    const failed = (t) => handlers.note.event({ type: 'hook', tabId: t.id, name: 'StopFailure', payload: { session_id: t.sessionId, error: 'rate_limit' } });
+    failed(tabs[2]);
     handlers.note.event({ type: 'session.changed' });
     await new Promise((r) => setTimeout(r, 400));
     const side = calls.filter(([m]) => m === 'sidebar.update').pop()[1];
@@ -808,7 +609,7 @@ test('the cleanup opens with the default groups picked, changes the time, unpick
     sessions.splice(sessions.indexOf(tabs[1]), 1);
     await act('sidebar', 'cleanup');
     assert.equal(last('limpeza').summary, '1 marcada · fica 1 aberta');
-    await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'p1', state: 'needs_you', headline: 'olha isso' } });
+    failed(tabs[0]);
     const again = calls.length;
     await act('limpeza', 'clean-run');
     assert.equal(calls.slice(again).some(([m]) => m === 'session.close'), false, 'a que mudou de grupo depois que você viu não fecha');
@@ -825,8 +626,7 @@ test('responder o cartão com a aba num prompt guarda a resposta e manda quando 
   sessions.push(tab);
   const read = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
   try {
-    await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'pp', state: 'needs_you', action: { kind: 'question', text: 'sigo?' } } });
-    const key = Object.keys(read()).find((k) => read()[k].tabId === 'pp');
+    const key = (await linkUnder(dataDir, 'g', ['pp'])).pp;
     tab.status = 'waitingPermission';
     const mark = calls.length;
     handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `answer:${key}`, text: 'sim, segue' } });
@@ -853,73 +653,7 @@ test('responder o cartão com a aba num prompt guarda a resposta e manda quando 
   }
 });
 
-test('fim de turno só acorda o gerente quando a sessão parou de vez; a aba fechada por você também acorda; a fechada pelo plugin, não', async () => {
-  const relay = require('../lib/relay');
-  const was = { ...relay.limits };
-  relay.limits.quiet = 0;
-  relay.limits.gap = 0;
-  const tab = { id: 'st', kind: 'claude', title: 'st', status: 'idle', sessionId: 's-st' };
-  sessions.push(tab);
-  try {
-    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-    handlers.req.initialize({ dataDir });
-    await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'st', state: 'working', headline: 'rodando' } });
-    const toManager = (from) => calls.slice(from).filter(([m, p]) => m === 'terminal.sendText' && p.tabId === 'g').map(([, p]) => p.text);
-    const changed = async () => {
-      handlers.note.event({ type: 'session.changed' });
-      await new Promise((r) => setTimeout(r, 400));
-    };
-    const before = calls.length;
-    handlers.note.event({ type: 'hook', tabId: 'st', name: 'Stop', payload: {} });
-    await changed();
-    assert.deepEqual(toManager(before), [], 'parou agora: pode voltar a rodar');
-    relay.limits.settle = 0;
-    await changed();
-    const got = toManager(before);
-    assert.equal(got.length, 1);
-    assert.match(got[0], /^\[sessions\] 1 sessão pede você[\s\S]*"st" \[tabId st\] parou há 1 min[\s\S]*cartão: working → atualize/);
-
-    const mark = calls.length;
-    sessions.splice(sessions.indexOf(tab), 1);
-    await changed();
-    await changed();
-    assert.match(toManager(mark).join('\n'), /"st" foi fechada pelo usuário\./);
-  } finally {
-    if (sessions.includes(tab)) sessions.splice(sessions.indexOf(tab), 1);
-    Object.assign(relay.limits, was);
-  }
-});
-
-test('a session whose claude ends mid-turn wakes its manager once, named, without waiting for a Stop', async () => {
-  const relay = require('../lib/relay');
-  const was = { ...relay.limits };
-  const w = sessions.find((s) => s.id === 'w');
-  const before = { ...w };
-  relay.limits.quiet = 0;
-  relay.limits.gap = 0;
-  try {
-    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-    handlers.req.initialize({ dataDir });
-    await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'working', headline: 'suite' } });
-    handlers.note.event({ type: 'hook', tabId: 'w', name: 'PreToolUse', payload: { tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_use_id: 'u1' } });
-    Object.assign(w, { status: 'ended', exited: false });
-    const sent = () => calls.filter(([m, p]) => m === 'terminal.sendText' && p.tabId === 'g' && /no meio do turno/.test(p.text));
-    const from = sent().length;
-    handlers.note.event({ type: 'session.status', tabId: 'w' });
-    await new Promise((r) => setTimeout(r, 400));
-    assert.equal(sent().length - from, 1);
-    assert.match(sent().at(-1)[1].text, /"w" \[tabId w\] encerrou no meio do turno/);
-    handlers.note.event({ type: 'session.status', tabId: 'w' });
-    await new Promise((r) => setTimeout(r, 400));
-    assert.equal(sent().length - from, 1, 'once per turn');
-  } finally {
-    Object.assign(relay.limits, was);
-    for (const k of Object.keys(w)) delete w[k];
-    Object.assign(w, before);
-  }
-});
-
-test('a turn left "ready" for more than 10 min ended without a hook: a later hibernation is not reported as mid-turn', async () => {
+test('a turn left "ready" for more than 10 min ended without a hook, and a later hibernation does not reopen it', async () => {
   const w = sessions.find((s) => s.id === 'w');
   const before = { ...w };
   const real = Date.now;
@@ -933,9 +667,7 @@ test('a turn left "ready" for more than 10 min ended without a hook: a later hib
     }
   };
   try {
-    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-    handlers.req.initialize({ dataDir });
-    await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'working' } });
+    const { dataDir } = await fresh();
     const read = () => Object.values(JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes).find((n) => n.tabId === 'w');
     handlers.note.event({ type: 'hook', tabId: 'w', name: 'UserPromptSubmit', payload: { prompt: 'x' } });
     w.status = 'ready';
@@ -945,7 +677,7 @@ test('a turn left "ready" for more than 10 min ended without a hook: a later hib
     assert.equal(read().busy, false);
     Object.assign(w, { hibernated: true, exited: true, status: 'ended' });
     await at(11 * 60 * 1000);
-    assert.equal(read().interruptedAt, undefined);
+    assert.equal(read().busy, false, 'a later hibernation does not reopen the turn');
   } finally {
     for (const k of Object.keys(w)) delete w[k];
     Object.assign(w, before);
@@ -963,12 +695,9 @@ test('a send to a tab without a manager is confirmed by its prompt hook too', as
 });
 
 test('the big editor opens on the same field, sends like the card box and closes when the field empties', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-  handlers.req.initialize({ dataDir });
-  await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'needs_you', headline: 'rode isso', action: { kind: 'command', text: 'make deploy' } } });
-  const nodes = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
-  const key = Object.keys(nodes).find((k) => nodes[k].tabId === 'w');
-  const g = Object.keys(nodes).find((k) => nodes[k].tabId === 'g');
+  const { keys } = await fresh();
+  const key = keys.w;
+  const g = keys.g;
   const act = async (a, extra = {}) => {
     handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a, ...extra } });
     await new Promise((r) => setTimeout(r, 400));
@@ -995,11 +724,8 @@ test('the big editor opens on the same field, sends like the card box and closes
 });
 
 test('the manager menu renames the manager and its tab, and the panel shows the same menu', async () => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-  handlers.req.initialize({ dataDir });
-  await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'working', headline: 'x' } });
-  const nodes = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
-  const g = Object.keys(nodes()).find((k) => nodes()[k].tabId === 'g');
+  const { keys, read: nodes } = await fresh();
+  const g = keys.g;
   const act = async (viewId, a) => {
     handlers.note['view.action']({ viewId, action: 'act', values: { a } });
     await new Promise((r) => setTimeout(r, 400));
@@ -1034,7 +760,7 @@ test('removing a manager asks first; "close" sends the tree to the reports, "rel
       const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
       handlers.req.initialize({ dataDir });
       sessions.push({ id: 'm', kind: 'claude', title: 'm', status: choice === 'busy' ? 'tool' : 'idle', sessionId: 's-m' });
-      for (const tabId of ['r1', 'r2']) await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'm', args: { tabId, state: 'working', headline: 'x' } });
+      await linkUnder(dataDir, 'm', ['r1', 'r2']);
       const read = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8'));
       const m = Object.keys(read().nodes).find((k) => read().nodes[k].tabId === 'm');
       queue['window.pick'] = [choice];
@@ -1081,9 +807,7 @@ test('"fechar as paradas deste gerente" opens the cleanup on that tree only, wit
   ];
   sessions.push(...tabs);
   try {
-    await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'q1', state: 'needs_you', headline: 'merge?' } });
-    const nodes = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
-    const g = Object.keys(nodes).find((k) => nodes[k].tabId === 'g');
+    const g = (await linkUnder(dataDir, 'g', ['q1'])).g;
     handlers.note['view.action']({ viewId: 'sidebar', action: 'act', values: { a: `mclean:${g}` } });
     await new Promise((r) => setTimeout(r, 200));
     const open = calls.filter(([m, p]) => m === 'view.open' && p.viewId === 'limpeza').pop()[1];

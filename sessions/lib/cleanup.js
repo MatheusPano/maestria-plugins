@@ -1,9 +1,10 @@
 'use strict';
-// "Fechar abas paradas": as hibernadas (ou encerradas) há mais de um tempo, em três grupos. Marcadas por padrão só as
-// que não têm nada para você: cartão feito e sem cartão. Cada uma fechada vai para o histórico.
+// "Fechar abas paradas": the hibernated (or ended) tabs idle for longer than a while, in three groups by their state from
+// facts. Picked by default only the ones with nothing for you: concluded, or with nothing pending. Each one closed goes to the reports.
 
 const { bare, isOpen } = require('./links');
 const { taskOf, split, plain, agentsOf, closable } = require('./cards');
+const { stateOf, concluded } = require('./state');
 
 const HOUR = 3600 * 1000;
 const IDLES = [
@@ -14,9 +15,9 @@ const IDLES = [
 ];
 const DEFAULT_IDLE = '1d';
 const GROUPS = [
-  { id: 'done', title: 'Cartão feito', why: 'marcadas por padrão', picked: true },
-  { id: 'free', title: 'Sem cartão', why: 'marcadas por padrão', picked: true },
-  { id: 'open', title: 'Cartão aberto', why: 'desmarcadas: ainda tinham algo para você ou pararam no meio', picked: false },
+  { id: 'done', title: 'Concluiu', why: 'marcadas por padrão', picked: true },
+  { id: 'free', title: 'Nada pendente', why: 'marcadas por padrão', picked: true },
+  { id: 'open', title: 'Espera você', why: 'desmarcadas: ainda esperam você ou pararam no meio', picked: false },
 ];
 
 const idleOf = (id) => (IDLES.find((i) => i.id === id) || IDLES[1]).ms;
@@ -43,11 +44,13 @@ function candidates(links, sessions, { idle = DEFAULT_IDLE, now = Date.now(), to
     if (!at || now - at < idleOf(idle)) continue;
     const key = links.byTab(s.id);
     const n = key ? links.nodes[key] : null;
-    const card = (n && n.parent && n.card) || null;
     const boss = Boolean(key && leads(key));
     const midTurn = Boolean(n && n.busy);
-    const keep = Boolean(card && card.state === 'done' && card.keepOpen);
-    const group = boss || midTurn || keep ? 'open' : !card ? 'free' : card.state === 'done' ? 'done' : 'open';
+    const st = stateOf(s, now);
+    const reason = st.state === 'yours' ? st.reason : null;
+    const done = concluded(s.facts, s.branch);
+    const waits = Boolean(reason && (reason.red || reason.code === 'question'));
+    const group = boss || midTurn || (waits && !done) ? 'open' : done ? 'done' : 'free';
     const name = bare((n && n.name) || s.title) || s.id;
     const task = taskOf({ title: name, branch: s.branch }) || '';
     const reply = s.reply && s.reply.text ? plain(s.reply.text).replace(/\s+/g, ' ').trim().slice(0, 140) : '';
@@ -55,17 +58,15 @@ function candidates(links, sessions, { idle = DEFAULT_IDLE, now = Date.now(), to
       ? 'gerente com sessões abertas embaixo'
       : midTurn
         ? 'parou no meio do turno'
-        : keep
-          ? `o gerente pediu para manter aberta: ${card.doneBecause || card.headline || ''}`.replace(/: $/, '')
-          : group === 'done'
-        ? `feito porque: ${card.doneBecause || card.headline || 'sem motivo'}`
-        : group === 'open'
-          ? `${card.state === 'needs_you' ? 'precisa de você' : 'rodava'}: “${card.headline || (card.action && card.action.text) || 'sem título'}”`
-          : reply
-            ? `última resposta: “${reply}”`
-            : n && n.manager
-              ? 'gerente'
-              : 'sem resposta';
+        : group === 'done'
+          ? (reason && reason.code === 'done' ? reason.text : 'concluiu')
+          : group === 'open'
+            ? `espera você: ${reason.text}`
+            : reply
+              ? `última resposta: “${reply}”`
+              : n && n.manager
+                ? 'gerente'
+                : 'sem resposta';
     out.push({ tabId: s.id, key, group, task, title: split(name, task), sub, idleMs: now - at, age: age(now - at) });
   }
   return out.sort((a, b) => b.idleMs - a.idleMs);

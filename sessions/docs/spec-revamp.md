@@ -162,6 +162,10 @@ falha se algum elemento passar da borda.
 - A pergunta no fim da resposta é detectada pela última linha não vazia terminando em "?", a mesma regra de hoje
   para não acordar o gerente.
 - Versões: fatia 1 → 1.9.0, fatia 2 → 1.10.0, fatia 3 → 1.11.0, fatia 4 → 2.0.0 (remove ferramenta), fatia 5 → 2.1.0.
+- Fatia 4: um PR só é da conversa quando ela o criou (`gh pr create` visto no `PostToolUse`), quando um pedido a ela o
+  citou ou quando o `headRefName` dele é a branch dela; só esses dão o motivo "revisar/mergear" e a conclusão.
+- Fatia 4: `sessions_ask_manager` aceita uma pergunta aberta por sessão; ela fecha quando o gerente manda `sessions_send`
+  para a sessão, quando você escreve direto nela ou depois de 1 h. Vai mesmo com a aba do gerente em foco.
 
 ## Fatias
 

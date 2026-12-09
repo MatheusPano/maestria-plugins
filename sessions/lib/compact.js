@@ -1,9 +1,8 @@
 'use strict';
-// A manager that sits idle with a big context gets /compact: its notices re-read the whole context each time.
+// A manager that sits idle with a big context gets /compact: every message it gets re-reads the whole context.
 
 const { isOpen } = require('./links');
 const { RESTING } = require('./cards');
-const relay = require('./relay');
 
 const COOLDOWN = 15 * 60 * 1000;
 
@@ -15,7 +14,6 @@ function due(links, sessions, usageOf, { threshold, compacted = new Map(), now =
     if (!node.manager) continue;
     const s = sessions.find((x) => x.id === node.tabId && isOpen(x));
     if (!s || s.kind !== 'claude' || s.hibernated || s.exited || s.focused || s.needsYou || !RESTING.has(s.status)) continue;
-    if ((node.events || []).some((e) => !relay.isPassive(e))) continue;
     if (now - (compacted.get(s.id) || 0) < cooldown) continue;
     const usage = usageOf(s);
     if (usage && usage.context > threshold) out.push(s.id);
