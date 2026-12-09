@@ -5,6 +5,7 @@ const { colorOf, bare, isOpen } = require('./links');
 const cleanup = require('./cleanup');
 const { hours, stateOf, staleOf, flagOf, liveOf, waitOf, repliedOf, plain, behindOf, behind } = require('./cards');
 const manager = require('./manager');
+const { continueOf } = require('./revive');
 
 const STATUS_TONE = {
   working: 'accent',
@@ -36,12 +37,13 @@ function managersMenu(links, except) {
   }];
 }
 
-/** The tab's status in words; a hibernated tab reports "ended" but its conversation is only asleep. */
-const statusText = (s) => (!s ? '' : s.hibernated ? 'Hibernada' : s.statusLabel || s.status || '');
+/** The tab's status in words; a hibernated tab reports "ended" but its conversation is only asleep, or was cut by a reboot (`restored`). */
+const statusText = (s) => (!s ? '' : s.hibernated && !s.restored ? 'Hibernada' : s.statusLabel || s.status || '');
 
 /** O que a linha diz embaixo do nome: o pedido do cartão, o que está fazendo, ou o status. */
 function subtitleOf(st, card, session) {
   const act = (session && session.activity) || {};
+  if (continueOf(session)) return session.interrupted.text;
   const replied = repliedOf(card, session);
   if (replied) return `Respondeu: ${plain(replied.text).split('\n').find((l) => l.trim()) || ''}`;
   const flag = flagOf(card, session);

@@ -1109,3 +1109,38 @@ test('"fechar as paradas deste gerente" opens the cleanup on that tree only, wit
     for (const t of tabs) sessions.splice(sessions.indexOf(t), 1);
   }
 });
+
+test('a tab restored after a reboot is woken without a prompt, and "continuar" sends one line to it', async () => {
+  const tab = {
+    id: 'r1',
+    kind: 'claude',
+    title: 'rebooted',
+    sessionId: 'sess-r1',
+    cwd: os.tmpdir(),
+    status: 'ended',
+    statusLabel: 'Encerrada',
+    hibernated: true,
+    restored: { cause: 'reboot', at: '2026-12-05T12:39:00.000', seenAt: null },
+  };
+  sessions.push(tab);
+  try {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
+    handlers.req.initialize({ dataDir });
+    handlers.note.event({ type: 'hook', tabId: 'r1', name: 'UserPromptSubmit', payload: { session_id: 'sess-r1', prompt: 'roda tudo' } });
+    handlers.note.event({ type: 'session.changed' });
+    await new Promise((r) => setTimeout(r, 400));
+    const wakes = calls.filter(([m, p]) => m === 'session.wake' && p.tabId === 'r1');
+    assert.equal(wakes.length, 1);
+    assert.equal(calls.some(([m, p]) => m === 'terminal.sendText' && p.tabId === 'r1'), false, 'nothing is typed on its own');
+    Object.assign(tab, { hibernated: false, status: 'ready', statusLabel: 'Pronto' });
+    handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: 'continue:@r1' } });
+    await tick();
+    const typed = calls.filter(([m, p]) => m === 'terminal.sendText' && p.tabId === 'r1').map(([, p]) => [p.text, p.submit]);
+    assert.deepEqual(typed, [['continue de onde parou', true]]);
+    handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: 'continue:@r1' } });
+    await tick();
+    assert.equal(calls.filter(([m, p]) => m === 'terminal.sendText' && p.tabId === 'r1').length, 1, 'a second click sends nothing');
+  } finally {
+    sessions.splice(sessions.indexOf(tab), 1);
+  }
+});

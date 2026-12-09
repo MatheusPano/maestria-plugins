@@ -18,6 +18,7 @@ const reports = require('./lib/reports');
 const reportView = require('./lib/report-view');
 const { ReportStore } = require('./lib/report-store');
 const { Reporter } = require('./lib/reporter');
+const { Revival, CONTINUE, continueOf } = require('./lib/revive');
 const { facts } = require('./lib/facts');
 const closer = require('./lib/closer');
 const cleanup = require('./lib/cleanup');
@@ -67,6 +68,8 @@ const state = {
   ciAsked: new Map(),
   polling: false,
   reporter: null,
+  revival: null,
+  continuing: new Set(),
 };
 const PANEL = 'painel';
 const LEGACY_PANEL = 'painel:';
@@ -112,7 +115,8 @@ function withUsage(sessions) {
   return sessions.map((s) => (s.kind === 'claude' && s.sessionId && state.links.byTab(s.id) ? { ...s, usage: readUsage(s.sessionId, s.cwd) } : s));
 }
 
-const listSessions = async () => withUsage(withReplies(withLive((await mx.request('sessions.list')) || [])));
+const marked = (sessions) => (state.revival ? state.revival.mark(sessions) : sessions);
+const listSessions = async () => marked(withUsage(withReplies(withLive((await mx.request('sessions.list')) || []))));
 
 /** Como o plugin acorda uma aba hibernada antes de digitar nela: avisa com um banner e relê as abas até ela ficar pronta. */
 const wakeIo = {
@@ -359,6 +363,7 @@ async function compactIdle(sessions) {
 async function refresh() {
   const sessions = await listSessions();
   const gone = observeEnds(sessions);
+  if (state.revival) state.revival.see(sessions);
   state.ui.reportsToday = state.reporter ? state.reporter.todayCount() : 0;
   state.lastSessions = sessions;
   state.ui.parked = cleanup.candidates(state.links, sessions, { touched: (s) => readReply.touched(s.sessionId, s.cwd) }).length;
@@ -598,6 +603,14 @@ function startReports() {
     changed: schedule,
     log: (...a) => mx.log(...a),
   });
+  state.revival = new Revival({
+    request,
+    list: () => mx.request('sessions.list'),
+    midTurn: (s) => state.reporter.midTurnOf(s),
+    resumed: (sessionId) => state.reporter.markResumed(sessionId),
+    changed: schedule,
+    log: (...a) => mx.log(...a),
+  });
   try {
     if (state.reporter.migrate()) writeLinks();
     state.reporter.sweepReboot();
@@ -651,10 +664,11 @@ function interruptions(sessions) {
   let changed = false;
   for (const [key, n] of Object.entries(state.links.nodes)) {
     const s = n.parent && n.busy && byId.get(n.tabId);
-    if (!s || s.kind !== 'claude' || !(s.hibernated || s.exited || s.status === 'ended')) continue;
+    if (!s || s.kind !== 'claude' || !(s.restored || s.hibernated || s.exited || s.status === 'ended')) continue;
     if (n.interruptedAt === (n.busyAt || 0)) continue;
     n.interruptedAt = n.busyAt || 0;
-    if (relay.queue(state.links, key, { kind: 'interrupted', text: s.hibernated ? 'hibernated' : s.exited ? 'exited' : 'ended' })) setTimeout(schedule, relay.limits.quiet + 500);
+    const text = s.restored ? s.restored.cause : s.hibernated ? 'hibernated' : s.exited ? 'exited' : 'ended';
+    if (relay.queue(state.links, key, { kind: 'interrupted', text })) setTimeout(schedule, relay.limits.quiet + 500);
     changed = true;
   }
   return changed;
@@ -940,6 +954,27 @@ async function readyTabOf(key) {
   return s;
 }
 
+/** "continuar" on a conversation cut mid-turn by a reboot: wakes it if needed and asks it to go on. */
+async function continueCard(key) {
+  const s = await readyTabOf(key);
+  if (!continueOf((await listSessions()).find((x) => x.id === s.id)) || state.continuing.has(s.id)) return null;
+  state.continuing.add(s.id);
+  try {
+    await request('terminal.sendText', { tabId: s.id, text: CONTINUE, submit: true });
+    state.revival.drop(s.id);
+  } finally {
+    state.continuing.delete(s.id);
+  }
+  return schedule();
+}
+
+/** "não continuar": the conversation cut mid-turn leaves "Esperam você" without a prompt. */
+async function dropContinue(key) {
+  const s = await tabOfCard(key);
+  if (state.revival) state.revival.drop(s.id);
+  return schedule();
+}
+
 /** Acorda a aba hibernada do cartão [key]. */
 async function wakeCard(key) {
   await awake(wakeIo, await tabOfCard(key));
@@ -1113,6 +1148,8 @@ async function onAction(act, values) {
   if (verb === 'focus') return mx.request('session.focus', { tabId: a });
   if (verb === 'resume') return resume(a);
   if (verb === 'wake') return wakeCard(a);
+  if (verb === 'continue') return continueCard(a);
+  if (verb === 'nocontinue') return dropContinue(a);
   if (verb === 'archive') return archive();
   if (verb === 'reopen') return reopen(a, b);
   if (verb === 'close') return closeTab(a);

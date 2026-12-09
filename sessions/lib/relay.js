@@ -223,7 +223,9 @@ function block(links, key, events, sessions, now) {
 
 /** The tab hibernated or its claude ended in the middle of a turn: nothing will finish that turn unless someone resumes it. */
 const INTERRUPTED = (e) =>
-  e.text === 'exited' ? 'teve o claude encerrado no meio do turno (a aba ficou sem processo: só o usuário a retoma, pelo painel ou pela aba)'
+  e.text === 'reboot' || e.text === 'ptyd'
+    ? `foi interrompida no meio do turno ${e.text === 'reboot' ? 'pelo reboot da máquina' : 'pela queda do ptyd'} (a aba volta sozinha sem prompt; o usuário decide pelo "continuar?" do painel)`
+  : e.text === 'exited' ? 'teve o claude encerrado no meio do turno (a aba ficou sem processo: só o usuário a retoma, pelo painel ou pela aba)'
   : `${e.text === 'hibernated' ? 'hibernou' : 'encerrou'} no meio do turno (o trabalho em andamento parou; mande retomar com sessions_send, que acorda a aba)`;
 
 const HEAD = (n) => `[sessions] ${n === 1 ? '1 sessão pede' : `${n} sessões pedem`} você (aviso do plugin, não do usuário):`;
