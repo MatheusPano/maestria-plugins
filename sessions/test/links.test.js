@@ -78,43 +78,38 @@ test('reconcile só pede pra salvar quando algo muda (ou o visto ficou velho), n
   assert.equal(l.reconcile([{ id: 't1', sessionId: 's1', cwd: '/r' }]), true);
 });
 
-test('a lateral põe quem precisa de você primeiro, com o pedido do cartão, e dobra as prontas', () => {
+test('the sidebar puts the red reasons first with the reason under the name, and folds the ones with nothing pending', () => {
   const now = 10 * 60000;
   const l = new Links({}, () => 0);
   const root = l.add({ tabId: 't1', name: 'gerente', manager: true });
-  const done = l.add({ tabId: 't4', parent: root, name: 'pronto' });
+  l.add({ tabId: 't4', parent: root, name: 'pronto' });
   const work = l.add({ tabId: 't3', parent: root, name: 'trabalha' });
-  const ask = l.add({ tabId: 't2', parent: root, name: 'pergunta' });
-  l.nodes[done].card = { state: 'done', headline: 'feito', doneAt: 0 };
-  l.nodes[work].card = { state: 'working', since: 0 };
-  l.nodes[ask].card = { state: 'needs_you', headline: 'Aprova as telas?', since: 4 * 60000 };
+  l.add({ tabId: 't2', parent: root, name: 'pergunta' });
+  l.nodes[work].card = { state: 'needs_you', headline: 'the card no longer decides', since: 0 };
   const sessions = [
-    { id: 't1', title: '● gerente', status: 'working', statusLabel: 'pensando' },
-    { id: 't2', title: '● TASK#2 pergunta', status: 'ready', needsYou: true },
-    { id: 't3', title: '● trabalha', status: 'tool', activity: { lastTool: 'npm test' } },
-    { id: 't4', title: '● pronto', status: 'idle' },
+    { id: 't1', kind: 'claude', title: '● gerente', status: 'working', statusLabel: 'pensando' },
+    { id: 't2', kind: 'claude', title: '● TASK#2 pergunta', status: 'waitingPermission', needsYou: true, facts: { lastEventAt: 4 * 60000, prs: [] } },
+    { id: 't3', kind: 'claude', title: '● trabalha', status: 'tool', activity: { lastTool: 'npm test' } },
+    { id: 't4', kind: 'claude', title: '● pronto', status: 'idle', reply: { text: 'Feito.', at: 9 * 60000 } },
   ];
   let { blocks, badge } = sidebar(l, sessions, {}, now);
   let items = blocks[1].items;
-  assert.deepEqual(items.map((i) => [i.title, i.indent]), [['gerente', 0], ['TASK#2 pergunta', 1], ['trabalha', 1], ['1 pronta', 1]]);
-  assert.equal(items[0].subtitle, '1 precisa de você · 1 rodando · 1 pronta');
+  assert.deepEqual(items.map((i) => [i.title, i.indent]), [['gerente', 0], ['TASK#2 pergunta', 1], ['trabalha', 1], ['1 sem pendência', 1]]);
+  assert.equal(items[0].subtitle, '1 precisa de você · 1 rodando · 1 sem pendência');
   assert.equal(items[0].avatar.color, '#E5534B');
-  assert.deepEqual([items[1].subtitle, items[1].avatar.color, items[1].meta, items[1].metaTone], ['Aprova as telas?', 'red', '6 min', 'red']);
+  assert.deepEqual([items[1].subtitle, items[1].avatar.color, items[1].meta, items[1].metaTone], ['permissão na aba', 'red', '6 min', 'red']);
   assert.deepEqual([items[2].subtitle, items[2].avatar.color], ['npm test', 'accent']);
   assert.equal(items[1].action, 'focus:t2');
   assert.equal(items[3].action, `fold:${root}`);
   assert.equal(badge, '1');
-  assert.equal(sidebar(l, [{ ...sessions[0], status: 'waitingPermission', needsYou: true }, ...sessions.slice(1)], {}, now).badge, '2', 'o gerente esperando você também conta');
-  sessions[2] = { ...sessions[2], status: 'waitingAnswer', needsYou: true };
-  assert.equal(sidebar(l, sessions, {}, now).blocks[1].items.find((i) => i.title === 'trabalha').subtitle, 'Pergunta na aba.');
-  l.nodes[work].card = { state: 'working', since: 0, answered: { text: 'x', at: 60000 } };
-  sessions[2] = { ...sessions[2], status: 'idle', needsYou: false, reply: { text: '\nTudo pronto.\nmais', at: 9 * 60000 } };
-  const replied = sidebar(l, sessions, {}, now).blocks[1].items.find((i) => i.title === 'trabalha');
-  assert.deepEqual([replied.subtitle, replied.meta, replied.avatar.color], ['Respondeu: Tudo pronto.', '1 min', 'red']);
-  l.nodes[work].card = { state: 'working', since: 0 };
-  sessions[2] = { ...sessions[2], status: 'tool', reply: undefined };
+  assert.equal(sidebar(l, [{ ...sessions[0], status: 'waitingPermission', needsYou: true }, ...sessions.slice(1)], {}, now).badge, '2', 'the manager waiting on you counts too');
+  sessions[2] = { ...sessions[2], status: 'idle', facts: { prs: [{ url: 'https://github.com/o/r/pull/9', state: 'OPEN', ci: 'running' }], lastEventAt: 9 * 60000 } };
+  const pr = sidebar(l, sessions, {}, now).blocks[1].items.find((i) => i.title === 'trabalha');
+  assert.deepEqual([pr.subtitle, pr.meta, pr.avatar.color], ['revisar/mergear PR #9', '1 min', 'red']);
   items = sidebar(l, sessions, { unfolded: { [root]: true } }, now).blocks[1].items;
-  assert.deepEqual(items.map((i) => i.title), ['gerente', 'TASK#2 pergunta', 'trabalha', 'pronto', 'esconder as prontas']);
+  assert.deepEqual(items.map((i) => i.title), ['gerente', 'trabalha', 'TASK#2 pergunta', 'pronto', 'esconder as sem pendência'], 'both red: tree order');
+  assert.equal(items[3].subtitle, 'terminou o turno');
+  assert.equal(items.some((i) => /\?/.test(i.subtitle || '')), false);
 });
 
 test('a árvore recua cada nível e um sub-gerente vem antes das sessões', () => {
@@ -193,10 +188,10 @@ test('gerente com a aba fechada diz "fechada" e o clique retoma a conversa; sess
   const kid = l.add({ tabId: 'k', parent: r, name: 'filha' });
   const gone = l.add({ tabId: 'sumiu', parent: r, name: 'fechou' });
   l.nodes[gone].card = { state: 'needs_you', headline: 'merge o PR' };
-  const items = sidebar(l, [{ id: 'k', title: 'filha', status: 'tool' }]).blocks[1].items;
-  const [boss, closed, live] = items;
-  assert.deepEqual([boss.title, boss.subtitle, boss.action, boss.menu[0].action], ['tarefas', 'fechada · 1 precisa de você · 1 rodando', `resume:${r}`, `resume:${r}`]);
-  assert.deepEqual([closed.title, closed.action, closed.menu.map((m) => m.action)], ['fechou', `resume:${gone}`, [`resume:${gone}`, `forget:${gone}`]]);
+  const items = sidebar(l, [{ id: 'k', kind: 'claude', title: 'filha', status: 'tool' }], { unfolded: { [r]: true } }).blocks[1].items;
+  const [boss, live, closed] = items;
+  assert.deepEqual([boss.title, boss.subtitle, boss.action, boss.menu[0].action], ['tarefas', 'fechada · 1 rodando · 1 sem pendência', `resume:${r}`, `resume:${r}`]);
+  assert.deepEqual([closed.title, closed.subtitle, closed.action, closed.menu.map((m) => m.action)], ['fechou', 'fechada · clique para retomar', `resume:${gone}`, [`resume:${gone}`, `forget:${gone}`]]);
   assert.equal(live.action, 'focus:k');
   assert.ok(kid);
 });

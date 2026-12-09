@@ -415,19 +415,16 @@ test('sessions_list traz o estado do cartão de cada sessão e as novidades da f
   assert.equal(body(await tools.handle('sessions_list', { mine: true }, ctx)).events, undefined);
 });
 
-test('o done arma o fechamento da conversa da aba; keepOpen só com true; sessions_send desarma', async () => {
+test('a done card no longer closes the tab: keepOpen is kept as given and the result says nothing about closing', async () => {
   const sessions = [{ id: 'me', kind: 'claude', title: 'g' }, { id: 'w', kind: 'claude', title: 'w', status: 'idle', sessionId: 's-w' }];
   const ctx = makeCtx({ sessions });
   const me = ctx.links.add({ tabId: 'me', name: 'g', manager: true });
   const w = ctx.links.add({ tabId: 'w', parent: me, name: 'w' });
   const done = (extra) => tools.handle('sessions_card', { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', ...extra }, ctx);
-  assert.match(body(await done({ keepOpen: 'false' })).closes, /fecha sozinha/);
-  assert.deepEqual([ctx.links.nodes[w].card.keepOpen, ctx.links.nodes[w].card.closeFor], [false, 's-w']);
-  assert.equal(body(await done({ keepOpen: true })).closes, undefined);
-  assert.equal(ctx.links.nodes[w].card.closeFor, null);
-  await done();
-  await tools.handle('sessions_send', { tabId: 'w', text: 'corrige mais isso' }, ctx);
-  assert.deepEqual([ctx.links.nodes[w].card.state, ctx.links.nodes[w].card.closeFor], ['done', null]);
+  assert.equal(body(await done({ keepOpen: 'false' })).closes, undefined);
+  assert.deepEqual([ctx.links.nodes[w].card.keepOpen, 'closeFor' in ctx.links.nodes[w].card], [false, false]);
+  await done({ keepOpen: true });
+  assert.equal(ctx.links.nodes[w].card.keepOpen, true);
 });
 
 test('sessions_close tira da fila do gerente o que a sessão tinha só quando a aba fecha', async () => {
@@ -510,6 +507,26 @@ test('sessions_list shows what the panel shows when the tab ended mid-turn under
   assert.equal(s.cardState, 'working');
   assert.equal(s.cardShows, 'needs_you');
   assert.equal(s.cardFlag, 'interrupted');
+});
+
+test('sessions_list reads the facts like the panel: a resting tab under a done card is not flagged, a hooks-open turn is working', async () => {
+  const sessions = [
+    { id: 'me', kind: 'claude', title: 'g' },
+    { id: 'd', kind: 'claude', title: 'd', status: 'idle', sessionId: 'sd' },
+    { id: 'r', kind: 'claude', title: 'r', status: 'ready', sessionId: 'sr' },
+  ];
+  const ctx = makeCtx({ sessions });
+  ctx.withFacts = (list) => list.map((x) => (x.sessionId === 'sr' ? { ...x, facts: { busy: true, lastEventAt: Date.now() - 60 * 1000, prs: [] } } : x));
+  const g = ctx.links.add({ tabId: 'me', name: 'g', manager: true });
+  const d = ctx.links.add({ tabId: 'd', parent: g, name: 'd' });
+  const r = ctx.links.add({ tabId: 'r', parent: g, name: 'r' });
+  ctx.links.nodes[d].card = { state: 'done', headline: 'ok', doneBecause: 'PR #1 merged', at: 1 };
+  ctx.links.nodes[r].card = { state: 'working', headline: 'compacting', at: 1 };
+  const list = body(await tools.handle('sessions_list', {}, ctx)).sessions;
+  const of = (id) => list.find((x) => x.tabId === id);
+  assert.deepEqual(list.map((x) => x.tabId).sort(), ['d', 'r']);
+  assert.equal(of('d').cardShows, undefined);
+  assert.equal(of('r').cardShows, undefined);
 });
 
 test('sessions_send and sessions_close take tabIds: one result per tab, a failure does not stop the others', async () => {

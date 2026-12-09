@@ -4,6 +4,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { ciOf } = require('./ci');
 
 const PR_TTL = 3 * 60 * 1000;
 const TASK_TTL = 3 * 60 * 1000;
@@ -60,11 +61,12 @@ function facts({ exec, fetcher = fetchJson, wiboor = () => readWiboor(wiboorConf
     return { hashes, unpushed: hashes.filter((h) => local.has(h)) };
   }
 
+  /** { state: OPEN | MERGED | CLOSED, ci: ok | running | failed | none } of the PR [url]. */
   const pr = cached(PR_TTL, async (url) => {
-    const r = await exec('gh', ['pr', 'view', url, '--json', 'state,mergedAt']);
+    const r = await exec('gh', ['pr', 'view', url, '--json', 'state,mergedAt,statusCheckRollup']);
     if (r.code !== 0) return null;
     const j = JSON.parse(r.stdout);
-    return j.state ? String(j.state).toUpperCase() : null;
+    return j.state ? { state: String(j.state).toUpperCase(), ci: ciOf(j.statusCheckRollup) } : null;
   }, now);
 
   const task = cached(TASK_TTL, async (ref) => {

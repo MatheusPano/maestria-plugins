@@ -2,7 +2,7 @@
 // The card of a session whose turn ended with nothing to decide: the plugin writes it from the last reply, so the manager is not woken for it.
 
 const relay = require('./relay');
-const { stateOf, plain } = require('./cards');
+const { stateOf, plain } = require('./state');
 const { isOpen } = require('./links');
 
 const HEADLINE = 200;
@@ -19,7 +19,7 @@ function write(links, key, session, now) {
   const node = links.nodes[key];
   const prev = node.card;
   if (!prev || prev.dismissed || !(prev.state === 'working' || (prev.auto && prev.state === 'needs_you'))) return false;
-  if (prev.state === 'working' && stateOf(prev, session, now) !== 'needs_you') return false;
+  if (prev.state === 'working' && stateOf(session, now).state !== 'yours') return false;
   if (!session.reply || !session.reply.text || session.reply.at <= (prev.at || 0)) return false;
   node.card = {
     state: 'needs_you',

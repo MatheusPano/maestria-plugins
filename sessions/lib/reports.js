@@ -3,9 +3,14 @@
 
 const path = require('path');
 const { plain, split } = require('./cards');
+const { concluded } = require('./state');
 
 const GOAL_CHARS = 500;
 const TEXT_CHARS = 300;
+const PROMPT_CHARS = 4000;
+const ERROR_CHARS = 160;
+/** Prompts Claude Code writes itself (a background task ending, an agent message): not something you asked. */
+const MACHINE = /^\s*<(?:task-notification|agent-message)\b/;
 const PULL = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
 
 const OUTCOMES = {
@@ -63,10 +68,23 @@ function applyHook(draft, name, p, now) {
   if (name === 'UserPromptSubmit') {
     const text = oneLine(p.prompt);
     if (text) {
-      if (!draft.goal) draft.goal = cut(text, GOAL_CHARS);
-      draft.lastPrompt = cut(text, TEXT_CHARS);
+      if (!MACHINE.test(p.prompt)) {
+        if (!draft.goal) draft.goal = cut(text, GOAL_CHARS);
+        draft.lastPrompt = cut(text, TEXT_CHARS);
+        draft.fullPrompt = plain(p.prompt).trim().slice(0, PROMPT_CHARS);
+      }
+      draft.promptAt = now;
       draft.turns = (draft.turns || 0) + 1;
     }
+    delete draft.error;
+  }
+  if (name === 'Stop') {
+    draft.stopAt = now;
+    delete draft.error;
+  }
+  if (name === 'StopFailure') {
+    draft.stopAt = now;
+    draft.error = { text: cut(p.error || p.message || '', ERROR_CHARS), at: now };
   }
   if (name === 'PreToolUse') draft.lastTool = { name: p.tool_name || '', line: toolLine(p), at: now };
   if (name === 'SessionEnd') draft.endReason = p.reason || 'other';
@@ -89,9 +107,8 @@ function addPrs(draft, links) {
 
 /** Closed by someone (tab, panel, manager, cleanup, /clear): done, stopped or closed by the task and PR facts. */
 function closedOutcome({ prs = [], task = null }) {
-  if (task && task.state === 'FINISHED') return 'done';
+  if (concluded({ prs, task })) return 'done';
   const open = prs.some((p) => p.state === 'OPEN');
-  if (!open && prs.length && prs.every((p) => p.state === 'MERGED')) return 'done';
   if (open || (task && task.state === 'STARTED')) return 'stopped';
   return 'closed';
 }

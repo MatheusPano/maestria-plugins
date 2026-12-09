@@ -1,0 +1,89 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { stateOf, staleOf, redOf, concluded, asksQuestion, REASONS } = require('../lib/state');
+
+const NOW = Date.parse('2026-12-09T12:00:00Z');
+const MIN = 60 * 1000;
+const PR = (n, state, ci = 'none') => ({ url: `https://github.com/o/r/pull/${n}`, label: `#${n}`, state, ci });
+
+const tab = (extra = {}, facts = {}) => ({ id: 't', kind: 'claude', title: 't', status: 'idle', sessionId: 's', facts: { prs: [], lastEventAt: NOW - 5 * MIN, ...facts }, ...extra });
+const of = (s) => {
+  const st = stateOf(s, NOW);
+  return st.reason ? [st.state, st.reason.code, st.reason.red] : [st.state];
+};
+
+test('Rodando: a turn the hooks hold open, a working tab, or background agents and commands', () => {
+  assert.deepEqual(of(tab({ status: 'tool' })), ['running']);
+  assert.deepEqual(of(tab({ status: 'thinking' })), ['running']);
+  assert.deepEqual(of(tab({ backgroundAgents: 2 })), ['running']);
+  assert.deepEqual(of(tab({ backgroundCommands: true })), ['running']);
+  assert.deepEqual(of(tab({ status: 'idle' }, { busy: true, lastEventAt: NOW - 10 * 1000 })), ['running'], 'Esc grace: the turn is still open');
+  assert.deepEqual(of(tab({ status: 'idle' }, { busy: true, lastEventAt: NOW - 2 * MIN })), ['yours', 'turn', false], 'idle past the grace: the turn ended without a hook');
+  assert.deepEqual(of(tab({ status: 'ready' }, { busy: true, lastEventAt: NOW - 5 * MIN })), ['running'], 'an auto-compact shows ready mid-turn');
+  assert.deepEqual(of(tab({ status: 'ready' }, { busy: true, lastEventAt: NOW - 11 * MIN })), ['yours', 'turn', false]);
+  assert.equal(stateOf(tab({ status: 'tool' }, { promptAt: NOW - 3 * MIN }), NOW).since, NOW - 3 * MIN);
+});
+
+test('Sua vez reasons by priority: prompt, continue, error, open PR, concluded, question, turn ended', () => {
+  const interrupted = { interrupted: { cause: 'reboot', at: NOW - MIN, text: 'interrompida pelo reboot de 05/12 12:39 — continuar?' } };
+  const error = { error: { text: 'rate limit', at: NOW - MIN } };
+  const open = { prs: [PR(1, 'MERGED'), PR(149, 'OPEN', 'running')] };
+  const ask = { reply: { text: 'Fiz o A.\n\nSigo com o B?\n- sim\n- não', at: NOW - MIN } };
+  const all = tab({ status: 'waitingPermission', ...interrupted, ...ask }, { ...error, ...open });
+  assert.deepEqual(of(all), ['yours', 'prompt', true]);
+  assert.deepEqual(of({ ...all, status: 'idle' }), ['yours', 'continue', true]);
+  const noCut = { ...all, status: 'idle', interrupted: undefined };
+  assert.deepEqual(of(noCut), ['yours', 'error', true]);
+  assert.equal(stateOf(noCut, NOW).reason.text, 'erro: rate limit');
+  const noError = { ...noCut, facts: { ...noCut.facts, error: undefined } };
+  const pr = stateOf(noError, NOW);
+  assert.deepEqual([pr.reason.code, pr.reason.text, pr.reason.pr.ci, pr.reason.red], ['pr', 'revisar/mergear PR #149', 'running', true]);
+  const merged = { ...noError, facts: { ...noError.facts, prs: [PR(1, 'MERGED')] } };
+  assert.deepEqual([...of(merged), stateOf(merged, NOW).reason.text], ['yours', 'done', false, 'concluiu: PRs mergeados']);
+  const question = { ...merged, facts: { ...merged.facts, prs: [] } };
+  assert.deepEqual(of(question), ['yours', 'question', false]);
+  assert.deepEqual(of({ ...question, reply: { text: 'Pronto, testes verdes.', at: NOW - MIN } }), ['yours', 'turn', false]);
+  assert.equal(stateOf(tab({ status: 'ready' }, { lastEventAt: 0 }), NOW).reason.text, 'esperando o primeiro pedido');
+  assert.deepEqual(REASONS, ['prompt', 'continue', 'error', 'pr', 'done', 'question', 'turn']);
+});
+
+test('the reply kept by the hooks counts when the transcript gives none; a PR closed without merge is not concluded', () => {
+  assert.deepEqual(of(tab({}, { lastReply: 'Qual dos dois?', replyAt: NOW - MIN })), ['yours', 'question', false]);
+  assert.equal(concluded({ prs: [PR(1, 'MERGED'), PR(2, 'CLOSED')] }), false);
+  assert.equal(concluded({ prs: [PR(1, 'MERGED')] }), true);
+  assert.equal(concluded({ prs: [], task: { number: 'TASK#1', state: 'FINISHED' } }), true);
+  assert.equal(concluded({ prs: [PR(1, 'OPEN')], task: { number: 'TASK#1', state: 'FINISHED' } }), true);
+  assert.equal(concluded({ prs: [] }), false);
+  assert.equal(concluded(null), false);
+  assert.equal(asksQuestion('ok?'), true);
+  assert.equal(asksQuestion('Veja https://x.io/?a=1 pronto.'), false);
+});
+
+test('an ended tab leaves the board; a hibernated one does not, and a manager card never decides', () => {
+  assert.deepEqual(of(tab({ status: 'ended' })), ['ended']);
+  assert.deepEqual(of(tab({ exited: true })), ['ended']);
+  assert.deepEqual(of(tab({ status: 'ended', hibernated: true, exited: true })), ['yours', 'turn', false]);
+  assert.deepEqual(of(tab({ status: 'tool', card: { state: 'done' } })), ['running']);
+});
+
+test('stale: Sua vez past the limit, never a live prompt; red counts only red reasons that are not stale', () => {
+  const old = tab({ reply: { text: 'feito', at: NOW - 30 * 60 * MIN } }, { prs: [PR(3, 'OPEN')] });
+  const day = 24 * 60 * MIN;
+  assert.equal(staleOf(stateOf(old, NOW), day, NOW), true);
+  assert.equal(staleOf(stateOf(old, NOW), 0, NOW), false, 'no limit');
+  assert.equal(redOf(stateOf(old, NOW), day, NOW), false);
+  assert.equal(redOf(stateOf(old, NOW), 0, NOW), true);
+  const prompt = tab({ status: 'waitingAnswer' }, { lastEventAt: NOW - 40 * 60 * MIN });
+  assert.equal(staleOf(stateOf(prompt, NOW), day, NOW), false);
+  assert.equal(redOf(stateOf(tab({ reply: { text: 'pronto', at: NOW } }), NOW), 0, NOW), false, 'a calm reason is never red');
+});
+
+test('a tab that hibernated while the hooks held its turn open is a red "continuar?", without "não continuar"', () => {
+  const cut = tab({ status: 'ended', hibernated: true }, { busy: true, lastEventAt: NOW - 30 * MIN });
+  const st = stateOf(cut, NOW);
+  assert.deepEqual([st.state, st.reason.code, st.reason.red, st.reason.hibernated], ['yours', 'continue', true, true]);
+  assert.match(st.reason.text, /hibernou no meio do turno/);
+  assert.deepEqual(of(tab({ status: 'ended', hibernated: true }, { busy: false })), ['yours', 'turn', false]);
+});

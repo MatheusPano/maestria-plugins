@@ -1,11 +1,11 @@
 'use strict';
-// A aba da lateral: cada gerente com as sessões dele embaixo, quem precisa de você primeiro, e as prontas dobradas.
+// The sidebar tab: each manager with its sessions below, who needs you first, and the ones with nothing pending folded.
 
 const { colorOf, bare, isOpen } = require('./links');
 const cleanup = require('./cleanup');
-const { hours, stateOf, staleOf, flagOf, liveOf, waitOf, repliedOf, plain, behindOf, behind } = require('./cards');
+const { hours, liveOf } = require('./cards');
+const { stateOf, staleOf, behindOf, behind } = require('./state');
 const manager = require('./manager');
-const { continueOf } = require('./revive');
 
 const STATUS_TONE = {
   working: 'accent',
@@ -17,7 +17,7 @@ const STATUS_TONE = {
   idle: 'green',
   ready: 'green',
 };
-const STATE_TONE = { needs_you: 'red', working: 'accent', done: 'green', stalled: 'yellow', interrupted: 'red' };
+const STATE_TONE = { needs_you: 'red', working: 'accent', done: 'green' };
 const RANK = { needs_you: 0, working: 1, done: 2, stale: 3 };
 
 function ago(ms, now) {
@@ -40,26 +40,22 @@ function managersMenu(links, except) {
 /** The tab's status in words; a hibernated tab reports "ended" but its conversation is only asleep, or was cut by a reboot (`restored`). */
 const statusText = (s) => (!s ? '' : s.hibernated && !s.restored ? 'Hibernada' : s.statusLabel || s.status || '');
 
-/** O que a linha diz embaixo do nome: o pedido do cartão, o que está fazendo, ou o status. */
-function subtitleOf(st, card, session) {
-  const act = (session && session.activity) || {};
-  if (continueOf(session)) return session.interrupted.text;
-  const replied = repliedOf(card, session);
-  if (replied) return `Respondeu: ${plain(replied.text).split('\n').find((l) => l.trim()) || ''}`;
-  const flag = flagOf(card, session);
-  if (flag === 'stalled') return `parou? ${(card && card.headline) || 'o cartão dizia trabalhando'}`;
-  if (flag === 'interrupted') return `interrompida: ${(card && card.headline) || 'parou no meio do trabalho'}`;
-  if (st === 'needs_you' && card && card.state === 'needs_you') return card.headline || (card.action && card.action.text) || waitOf(session);
-  if (st === 'needs_you') return waitOf(session);
-  if (st === 'working' && behindOf(session)) return behind(session);
-  if (st === 'working') return act.lastTool || (card && card.headline) || act.lastPrompt || statusText(session);
-  return (card && card.headline) || statusText(session);
+/** What the row says under the name: the reason of Sua vez, or what it is doing now. */
+function subtitleOf(st, session) {
+  if (st.state === 'yours') return st.reason.text;
+  if (behindOf(session)) return behind(session);
+  const act = session.activity || {};
+  return act.lastTool || (session.facts && session.facts.lastTool && session.facts.lastTool.line) || act.lastPrompt || statusText(session);
 }
 
-/** The state a row counts as: a session waiting on you for longer than [staleMs] is "stale". */
+/** The row's group: a red reason needs you, a calm one has nothing pending, past [staleMs] it is stale; a closed tab sits with the calm ones. */
 function stateIn(node, live, staleMs, now) {
   const s = live.get(node.tabId) || null;
-  return staleOf(node.card || null, s, staleMs, now) ? 'stale' : stateOf(node.card || null, s, now);
+  const st = s ? stateOf(s, now) : { state: 'ended' };
+  if (st.state === 'ended') return 'done';
+  if (st.state === 'running') return 'working';
+  if (staleOf(st, staleMs, now)) return 'stale';
+  return st.reason.red ? 'needs_you' : 'done';
 }
 
 function counts(links, key, live, staleMs, now) {
@@ -76,7 +72,7 @@ function managerItem(links, key, live, depth, staleMs, now) {
   const parts = [
     n.needs_you && `${n.needs_you} precisa${n.needs_you > 1 ? 'm' : ''} de você`,
     n.working && `${n.working} rodando`,
-    n.done && `${n.done} pronta${n.done > 1 ? 's' : ''}`,
+    n.done && `${n.done} sem pendência`,
     n.stale && `${n.stale} parada${n.stale > 1 ? 's' : ''}`,
   ].filter(Boolean);
   const menu = depth > 0
@@ -106,35 +102,34 @@ function managerItem(links, key, live, depth, staleMs, now) {
 function sessionItem(links, key, live, depth, now) {
   const node = links.nodes[key];
   const session = live.get(node.tabId) || null;
-  const card = node.card || null;
-  const st = stateOf(card, session);
   const name = bare(session ? session.title : node.name) || node.name;
-  const replied = repliedOf(card, session);
-  const since = replied ? replied.at : card && (st === 'done' ? card.doneAt : card.since);
-  const flag = replied ? null : flagOf(card, session);
-  if (!session) {
+  const st = session ? stateOf(session, now) : { state: 'ended' };
+  if (!session || st.state === 'ended') {
+    const cut = Boolean(node.busy);
     return {
       title: name,
-      subtitle: flag === 'interrupted' ? 'interrompida · clique para retomar' : 'fechada · clique para retomar',
-      dim: !flag,
+      subtitle: cut ? 'interrompida · clique para retomar' : 'fechada · clique para retomar',
+      dim: !cut,
       indent: depth,
       icon: 'dot',
-      tone: flag ? 'red' : 'faint',
-      action: `resume:${key}`,
+      tone: cut ? 'red' : 'faint',
+      action: session ? `focus:${session.id}` : `resume:${key}`,
       menu: [
         { action: `resume:${key}`, label: 'retomar a conversa', icon: 'play' },
         { action: `forget:${key}`, label: 'esquecer', icon: 'trash' },
       ],
     };
   }
+  const group = st.state === 'running' ? 'working' : st.reason.red ? 'needs_you' : 'done';
+  const since = st.since;
   return {
     title: name,
-    subtitle: subtitleOf(st, card, session),
-    subtitleTone: st === 'needs_you' ? undefined : 'faint',
-    avatar: { plain: true, icon: 'dot', color: STATE_TONE[flag || st], size: 16 },
+    subtitle: subtitleOf(st, session),
+    subtitleTone: group === 'needs_you' ? undefined : 'faint',
+    avatar: { plain: true, icon: 'dot', color: STATE_TONE[group], size: 16 },
     indent: depth,
     meta: since ? ago(since, now) : undefined,
-    metaTone: st === 'needs_you' ? 'red' : undefined,
+    metaTone: group === 'needs_you' ? 'red' : undefined,
     action: `focus:${session.id}`,
     menu: [
       { action: `promote:${key}`, label: 'tornar gerente', icon: 'star' },
@@ -144,7 +139,7 @@ function sessionItem(links, key, live, depth, now) {
   };
 }
 
-/** As linhas da árvore: em cada nível, quem precisa de você primeiro; as prontas viram uma linha que abre. */
+/** The rows of the tree: on each level, who needs you first; the ones with nothing pending become one row that opens. */
 function rows(links, sessions, ui = {}, now = Date.now()) {
   const live = liveOf(sessions);
   const unfolded = ui.unfolded || {};
@@ -165,7 +160,7 @@ function rows(links, sessions, ui = {}, now = Date.now()) {
     if (unfolded[key]) for (const { k } of done) walk(k, depth + 1);
     if (done.length) {
       out.push({
-        title: unfolded[key] ? 'esconder as prontas' : `${done.length} pronta${done.length > 1 ? 's' : ''}`,
+        title: unfolded[key] ? 'esconder as sem pendência' : `${done.length} sem pendência`,
         icon: 'check',
         tone: 'green',
         indent: depth + 1,

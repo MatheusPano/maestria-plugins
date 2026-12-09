@@ -1,4 +1,4 @@
-// O quadro do gerente: duas colunas, um cartão por sessão, e os relatórios do dia. Os dados vêm de lib/cards.js e lib/report-view.js.
+// The manager's board: Sua vez and Rodando, one card per session, and the day's reports. The data comes from lib/cards.js and lib/report-view.js.
 
 import core.widgets;
 import maestria;
@@ -147,11 +147,15 @@ widget Lane = Padding(
         padding: [4.0, 0.0, 4.0, 10.0],
         child: Row(
           children: [
-            Dot(color: switch args.col.tone { "red": data.theme.red, "yellow": data.theme.yellow, "green": data.theme.green, "accent": data.theme.accent, default: data.theme.faint }, size: 8.0),
+            Dot(color: switch args.col.tone { "red": data.theme.red, "accent": data.theme.accent, default: data.theme.faint }, size: 8.0),
             SizedBox(width: 8.0),
-            Text(text: args.col.title, style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg }),
+            Expanded(child: Text(text: args.col.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg })),
             SizedBox(width: 8.0),
             Pill(text: args.col.count, tone: args.col.tone),
+            switch args.col.calm {
+              "": SizedBox(),
+              default: Padding(padding: [4.0, 0.0, 0.0, 0.0], child: Pill(text: args.col.calm, tone: "faint")),
+            },
           ],
         ),
       ),
@@ -168,10 +172,7 @@ widget Lane = Padding(
                 default: SizedBox(),
               },
               ...for c in args.col.cards:
-                switch c.state {
-                  "done": Done(c: c),
-                  default: Card(c: c),
-                },
+                Card(c: c),
               switch args.col.stale {
                 "": SizedBox(),
                 default: Column(
@@ -180,17 +181,6 @@ widget Lane = Padding(
                     Fold(text: args.col.stale, act: args.col.staleAct),
                     ...for c in args.col.staleCards:
                       Card(c: c),
-                  ],
-                ),
-              },
-              switch args.col.rested {
-                "": SizedBox(),
-                default: Column(
-                  crossAxisAlignment: "stretch",
-                  children: [
-                    Fold(text: args.col.rested, act: args.col.restedAct),
-                    ...for c in args.col.restedCards:
-                      Done(c: c),
                   ],
                 ),
               },
@@ -211,7 +201,7 @@ widget Fold = Pressable(
     children: [
       Glyph(icon: "chevron", size: 12.0, color: data.theme.faint),
       SizedBox(width: 4.0),
-      Text(text: args.text, style: { fontSize: 11.0, color: data.theme.faint }),
+      Expanded(child: Text(text: args.text, maxLines: 2, overflow: "ellipsis", style: { fontSize: 11.0, color: data.theme.faint })),
     ],
   ),
 );
@@ -225,303 +215,199 @@ widget Box = Padding(
   ),
 );
 
+// Layout D: manager mark, task and title; state and elapsed; what you asked; why it is your turn; what it answered or
+// is doing; branch, commits and PRs; the buttons. At the 220 px column nothing leaves the box (test/layout.test.js).
 widget Card = Box(
-  pad: [14.0, 12.0, 14.0, 12.0],
+  pad: [12.0, 10.0, 12.0, 10.0],
   children: [
-    TitleRow(c: args.c),
-    switch args.c.hasHeadline {
-      true: Padding(
-        padding: [0.0, 10.0, 0.0, 0.0],
-        child: Text(text: args.c.headline, maxLines: 3, overflow: "ellipsis", style: { fontSize: 13.5, fontWeight: "w500", color: data.theme.fg, height: 1.35 }),
-      ),
+    Wrap(
+      spacing: 8.0,
+      runSpacing: 4.0,
+      crossAxisAlignment: "center",
+      children: [
+        Head(c: args.c),
+        Row(
+          mainAxisSize: "min",
+          children: [
+            Pill(text: args.c.badge, tone: args.c.badgeTone),
+            SizedBox(width: 6.0),
+            Text(text: args.c.elapsed, maxLines: 1, style: { fontSize: 11.0, color: data.theme.faint }),
+          ],
+        ),
+      ],
+    ),
+    switch args.c.hasAsked {
+      true: Field(label: "você pediu", text: args.c.asked, lines: 1),
+      default: SizedBox(),
+    },
+    switch args.c.hasReason {
+      true: Reason(c: args.c),
+      default: SizedBox(),
+    },
+    switch args.c.hasSaid {
+      true: Field(label: args.c.saidLabel, text: args.c.said, lines: 2),
       default: SizedBox(),
     },
     switch args.c.context {
       "": SizedBox(),
-      default: Padding(padding: [0.0, 3.0, 0.0, 0.0], child: Text(text: args.c.context, maxLines: 3, overflow: "ellipsis", style: { fontSize: 12.0, color: data.theme.dim, height: 1.4 })),
+      default: Padding(padding: [0.0, 6.0, 0.0, 0.0], child: Text(text: args.c.context, maxLines: 3, overflow: "ellipsis", style: { fontSize: 11.5, color: data.theme.yellow, height: 1.35 })),
     },
-    switch args.c.hasTokens {
-      true: Padding(padding: [0.0, 3.0, 0.0, 0.0], child: Text(text: args.c.tokens, style: { fontSize: 11.0, color: data.theme.faint })),
+    switch args.c.hasFooter {
+      true: Footer(c: args.c),
       default: SizedBox(),
     },
-    switch args.c.hasLive {
-      true: Live(c: args.c),
-      default: SizedBox(),
-    },
-    switch args.c.kind {
-      "command": Command(c: args.c),
-      "question": Question(c: args.c),
-      "approve": Approve(c: args.c),
-      "wait": Column(
-        crossAxisAlignment: "stretch",
-        children: [
-          switch args.c.asks {
-            true: Answer(c: args.c, act: args.c.acts.answer, hint: "responda aqui: vai para a aba quando ela sair da pergunta"),
-            default: SizedBox(),
-          },
-          Prompted(c: args.c),
-        ],
-      ),
-      "reply": Reply(c: args.c),
-      "resume": Gap(child: Row(children: [Btn(label: "retomar a conversa", icon: "play", act: args.c.acts.resume, kind: "pri")])),
-      "continue": Gap(child: Row(children: [Btn(label: "continuar", icon: "play", act: args.c.acts.continue, kind: "pri")])),
-      default: SizedBox(),
-    },
-    switch args.c.canMessage {
-      true: MessageBox(c: args.c, hint: "mensagem para a sessão"),
-      default: SizedBox(),
-    },
-    Proofs(c: args.c),
-    switch args.c.hasNotes {
-      true: Notes(c: args.c),
+    Buttons(c: args.c),
+    switch args.c.writing {
+      true: WriteBox(c: args.c),
       default: SizedBox(),
     },
   ],
 );
 
-widget TitleRow = Row(
+widget Head = Row(
+  mainAxisSize: "min",
   children: [
     Dot(color: args.c.color, size: 8.0),
-    SizedBox(width: 8.0),
-    Text(text: args.c.task, style: { fontSize: 11.0, color: data.theme.dim }),
     SizedBox(width: 6.0),
-    Expanded(
+    switch args.c.task {
+      "": SizedBox(),
+      default: Padding(padding: [0.0, 0.0, 6.0, 0.0], child: Text(text: args.c.task, maxLines: 1, style: { fontSize: 11.0, color: data.theme.dim })),
+    },
+    Flexible(
       child: Pressable(
         radius: 4.0,
         onTap: event "act" { a: args.c.acts.detail },
         child: Text(text: args.c.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg }),
       ),
     ),
-    SizedBox(width: 8.0),
-    switch args.c.badge {
-      "": SizedBox(),
-      default: Padding(padding: [0.0, 0.0, 8.0, 0.0], child: Pill(text: args.c.badge, tone: args.c.badgeTone)),
-    },
-    Text(text: switch args.c.state { "needs_you": args.c.waiting, default: args.c.age }, style: { fontSize: 11.0, color: switch args.c.state { "needs_you": data.theme.red, default: data.theme.faint } }),
-    SizedBox(width: 4.0),
-    switch args.c.acts.go {
-      "": SizedBox(),
-      default: IconButton(icon: "open", tooltip: args.c.goTip, size: 14.0, extent: 22.0, color: data.theme.dim, onPressed: event "act" { a: args.c.acts.go }),
-    },
-    switch args.c.hasMenu {
-      true: MenuButton(icon: "more", tooltip: "mais", menu: args.c.menu, onMenu: event "act" {}),
-      default: SizedBox(),
-    },
   ],
 );
 
 widget Gap = Padding(padding: [0.0, 10.0, 0.0, 0.0], child: args.child);
 
-widget Live = Gap(
-  child: Container(
-    padding: [10.0, 7.0, 10.0, 7.0],
-    decoration: {
-      type: "box",
-      color: data.theme.hover,
-      border: [{ color: data.theme.yellow, width: 3.0 }, { style: "none" }, { style: "none" }, { style: "none" }],
-    },
-    child: Text(text: args.c.live, maxLines: 2, overflow: "ellipsis", style: { fontSize: 12.0, color: data.theme.fg }),
-  ),
-);
-
-widget Command = Column(
-  crossAxisAlignment: "stretch",
-  children: [
-    Gap(
-      child: switch args.c.link {
-        true: Pressable(
-          radius: 6.0,
-          color: data.theme.hover,
-          hoverColor: data.theme.border,
-          onTap: event "act" { a: args.c.acts.link },
-          child: Container(
-            padding: [12.0, 9.0, 12.0, 9.0],
-            child: Text(text: args.c.command, style: { fontSize: 12.0, fontFamily: data.theme.mono, color: data.theme.accent }),
-          ),
-        ),
-        default: Container(
-          padding: [12.0, 9.0, 12.0, 9.0],
-          decoration: { type: "box", color: data.theme.hover, borderRadius: [{ x: 6.0 }] },
-          child: Text(
-            text: [switch args.c.shell { true: "$ ", default: "" }, args.c.command],
-            style: { fontSize: 12.0, fontFamily: data.theme.mono, color: data.theme.fg },
-          ),
-        ),
-      },
-    ),
-    SizedBox(height: 6.0),
-    Text(text: args.c.howTo, style: { fontSize: 11.0, color: data.theme.dim }),
-    switch args.c.where {
-      "": SizedBox(),
-      default: Text(text: args.c.where, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.0, color: data.theme.faint }),
-    },
-    Gap(
-      child: Row(
-        children: [
-          switch args.c.link {
-            true: Btn(label: "abrir", icon: "open", act: args.c.acts.link, kind: "pri"),
-            default: switch args.c.canSend {
-              true: Btn(label: args.c.sendLabel, icon: "send", act: args.c.acts.send, kind: "pri"),
-              default: Btn(label: "copiar", icon: "copy", act: args.c.acts.copy, kind: "pri"),
-            },
-          },
-          SizedBox(width: 6.0),
-          switch args.c.link {
-            true: IconBtn(icon: "copy", tip: "copiar", act: args.c.acts.copy),
-            default: SizedBox(),
-          },
-          switch args.c.canSend {
-            true: IconBtn(icon: "copy", tip: "copiar", act: args.c.acts.copy),
-            default: SizedBox(),
-          },
-          switch args.c.canSend {
-            true: IconBtn(icon: "open", tip: "ir para a aba", act: args.c.acts.target),
-            default: SizedBox(),
-          },
-        ],
-      ),
-    ),
-  ],
-);
-
-widget Question = Column(
-  crossAxisAlignment: "stretch",
-  children: [
-    switch args.c.hasOptions {
-      true: Column(crossAxisAlignment: "stretch", children: [...for o in args.c.options: Option(o: o)]),
-      default: SizedBox(),
-    },
-    switch args.c.hasClips {
-      true: Clips(c: args.c),
-      default: SizedBox(),
-    },
-    Answer(c: args.c, act: args.c.acts.answer, hint: "ou responda com suas palavras…"),
-    Prompted(c: args.c),
-  ],
-);
-
-widget Option = Gap(
-  child: Pressable(
-    radius: 6.0,
-    hoverColor: data.theme.hover,
-    onTap: event "act" { a: args.o.act },
-    child: Container(
-      padding: [10.0, 8.0, 10.0, 8.0],
-      decoration: { type: "box", borderRadius: [{ x: 6.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
-      child: Row(
-        children: [
-          Container(
-            width: 22.0,
-            height: 22.0,
-            alignment: { x: 0.0, y: 0.0 },
-            decoration: { type: "box", color: data.theme.hover, borderRadius: [{ x: 5.0 }] },
-            child: Text(text: args.o.k, style: { fontSize: 12.0, fontWeight: "w600", color: data.theme.fg }),
-          ),
-          SizedBox(width: 10.0),
-          Expanded(child: Text(text: args.o.label, style: { fontSize: 12.5, color: data.theme.fg, height: 1.35 })),
-          switch args.o.rec {
-            true: Padding(padding: [8.0, 0.0, 0.0, 0.0], child: Text(text: "recomendada", style: { fontSize: 10.5, color: data.theme.accent })),
-            default: SizedBox(),
-          },
-        ],
-      ),
-    ),
-  ),
-);
-
-widget Clips = Column(
-  crossAxisAlignment: "stretch",
-  children: [
-    Gap(
-      child: Container(
-        decoration: { type: "box", borderRadius: [{ x: 6.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
-        child: Column(crossAxisAlignment: "stretch", children: [...for o in args.c.clips: Clip(o: o)]),
-      ),
-    ),
-    Gap(
-      child: Row(
-        children: [
-          switch args.c.canUse {
-            true: Btn(label: args.c.useLabel, icon: "check", act: args.c.acts.use, kind: "pri"),
-            default: Text(text: "ouça e escolha uma", style: { fontSize: 11.5, color: data.theme.faint }),
-          },
-        ],
-      ),
-    ),
-  ],
-);
-
-widget Clip = Pressable(
-  hoverColor: data.theme.hover,
-  color: switch args.o.picked { true: data.theme.active, default: 0x00000000 },
-  onTap: event "act" { a: args.o.pick },
-  padding: [10.0, 7.0, 10.0, 7.0],
-  child: Row(
+widget Field = Padding(
+  padding: [0.0, 8.0, 0.0, 0.0],
+  child: Column(
+    crossAxisAlignment: "stretch",
     children: [
-      IconButton(
-        icon: switch args.o.playing { true: "pause", default: "play" },
-        tooltip: switch args.o.playing { true: "parar", default: "ouvir" },
-        size: 14.0,
-        extent: 26.0,
-        color: switch args.o.playing { true: data.theme.accent, default: data.theme.fg },
-        onPressed: event "act" { a: args.o.play },
-      ),
-      SizedBox(width: 8.0),
-      Text(text: args.o.k, style: { fontSize: 11.0, color: data.theme.dim }),
-      SizedBox(width: 8.0),
-      Expanded(child: Text(text: args.o.label, maxLines: 1, overflow: "ellipsis", style: { fontSize: 12.5, color: data.theme.fg, fontWeight: switch args.o.picked { true: "w600", default: "w400" } })),
-      switch args.o.rec {
-        true: Text(text: "recomendada", style: { fontSize: 10.5, color: data.theme.accent }),
-        default: SizedBox(),
-      },
-      SizedBox(width: 8.0),
-      Glyph(icon: switch args.o.picked { true: "check", default: "dot" }, size: 14.0, color: switch args.o.picked { true: data.theme.accent, default: data.theme.faint }),
+      Text(text: args.label, maxLines: 1, overflow: "ellipsis", style: { fontSize: 10.5, fontWeight: "w600", color: data.theme.faint }),
+      Text(text: args.text, maxLines: args.lines, overflow: "ellipsis", style: { fontSize: 12.0, color: data.theme.fg, height: 1.35 }),
     ],
   ),
 );
 
-widget Reply = Column(
-  crossAxisAlignment: "stretch",
-  children: [
-    Gap(
-      child: Container(
-        padding: [10.0, 8.0, 10.0, 8.0],
-        decoration: {
-          type: "box",
-          color: data.theme.hover,
-          border: [{ color: data.theme.accent, width: 3.0 }, { style: "none" }, { style: "none" }, { style: "none" }],
-        },
-        child: switch args.full {
-          true: Text(text: args.c.reply, style: { fontSize: 12.5, color: data.theme.fg, height: 1.4 }),
-          default: Text(text: args.c.reply, maxLines: 8, overflow: "ellipsis", style: { fontSize: 12.5, color: data.theme.fg, height: 1.4 }),
-        },
-      ),
-    ),
-    switch args.full {
-      true: SizedBox(),
-      default: switch args.c.replyLong {
-        true: Gap(child: Row(children: [Btn(label: "ver resposta inteira", icon: "open", act: args.c.acts.detail)])),
-        default: SizedBox(),
-      },
+widget Reason = Padding(
+  padding: [0.0, 8.0, 0.0, 0.0],
+  child: Container(
+    padding: [9.0, 5.0, 9.0, 5.0],
+    decoration: {
+      type: "box",
+      color: data.theme.hover,
+      border: [{ color: switch args.c.reasonTone { "red": data.theme.red, default: data.theme.border }, width: 3.0 }, { style: "none" }, { style: "none" }, { style: "none" }],
     },
-    Answer(c: args.c, act: args.c.acts.answer, hint: "sua resposta"),
-  ],
+    child: Text(text: args.c.reason, maxLines: 2, overflow: "ellipsis", style: { fontSize: 12.0, fontWeight: "w500", color: data.theme.fg, height: 1.35 }),
+  ),
 );
 
-widget Answer = Gap(
-  child: Expandable(
-    act: args.c.acts.expandAnswer,
-    can: args.c.canExpand,
-    child: TextInput(
-      id: args.c.input,
-      placeholder: args.hint,
-      clear: args.c.clear,
-      fontSize: 12.5,
-      multiline: true,
-      maxLines: 15,
-      sendIcon: "send",
-      onSubmit: event "act" { a: args.act },
-    ),
+widget Footer = Padding(
+  padding: [0.0, 8.0, 0.0, 0.0],
+  child: Column(
+    crossAxisAlignment: "stretch",
+    children: [
+      switch args.c.branch {
+        "": SizedBox(),
+        default: Row(
+          children: [
+            Glyph(icon: "branch", size: 12.0, color: data.theme.faint),
+            SizedBox(width: 4.0),
+            Expanded(child: Text(text: args.c.branch, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.0, fontFamily: data.theme.mono, color: data.theme.dim })),
+          ],
+        ),
+      },
+      Padding(
+        padding: [0.0, 4.0, 0.0, 0.0],
+        child: Wrap(
+          spacing: 5.0,
+          runSpacing: 5.0,
+          crossAxisAlignment: "center",
+          children: [
+            switch args.c.commits {
+              "": SizedBox(),
+              default: Row(mainAxisSize: "min", children: [Text(text: args.c.commits, style: { fontSize: 11.0, color: data.theme.dim })]),
+            },
+            ...for p in args.c.prs: Pr(p: p),
+          ],
+        ),
+      ),
+    ],
+  ),
+);
+
+widget Buttons = Padding(
+  padding: [0.0, 10.0, 0.0, 0.0],
+  child: Wrap(
+    spacing: 6.0,
+    runSpacing: 6.0,
+    crossAxisAlignment: "center",
+    children: [
+      Btn(label: "ir para a aba", icon: "terminal", act: args.c.acts.go, kind: "sec"),
+      switch args.c.canContinue {
+        true: Btn(label: "continuar", icon: "play", act: args.c.acts.continue, kind: "pri"),
+        default: SizedBox(),
+      },
+      switch args.c.canWrite {
+        true: Btn(label: args.c.writeLabel, icon: "send", act: args.c.acts.write, kind: "sec"),
+        default: SizedBox(),
+      },
+      switch args.c.hasMenu {
+        true: MenuButton(icon: "more", tooltip: "mais", menu: args.c.menu, onMenu: event "act" {}),
+        default: SizedBox(),
+      },
+    ],
+  ),
+);
+
+widget WriteBox = Padding(
+  padding: [0.0, 10.0, 0.0, 0.0],
+  child: Column(
+    crossAxisAlignment: "stretch",
+    children: [
+      Expandable(
+        act: args.c.acts.expandAnswer,
+        can: args.c.canExpand,
+        child: switch args.c.canPaste {
+          true: TextInput(
+            id: args.c.input,
+            placeholder: args.c.boxHint,
+            clear: args.c.clear,
+            fontSize: 12.5,
+            multiline: true,
+            maxLines: 15,
+            sendIcon: "send",
+            onSubmit: event "act" { a: args.c.boxAct },
+            onPasteImage: event "act" { a: args.c.acts.paste },
+          ),
+          default: TextInput(
+            id: args.c.input,
+            placeholder: args.c.boxHint,
+            clear: args.c.clear,
+            fontSize: 12.5,
+            multiline: true,
+            maxLines: 15,
+            sendIcon: "send",
+            onSubmit: event "act" { a: args.c.boxAct },
+          ),
+        },
+      ),
+      switch args.c.hasImages {
+        true: Padding(padding: [2.0, 4.0, 0.0, 0.0], child: Text(text: args.c.images, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.0, color: data.theme.dim })),
+        default: SizedBox(),
+      },
+      switch args.c.hasSuggestion {
+        true: Suggestion(c: args.c),
+        default: SizedBox(),
+      },
+    ],
   ),
 );
 
@@ -599,37 +485,6 @@ widget Editor = Padding(
   ),
 );
 
-widget MessageBox = Gap(
-  child: Column(
-    crossAxisAlignment: "stretch",
-    children: [
-      Expandable(
-        act: args.c.acts.expandMessage,
-        can: args.c.canExpand,
-        child: TextInput(
-          id: args.c.input,
-          placeholder: args.hint,
-          clear: args.c.clear,
-          fontSize: 12.5,
-          multiline: true,
-          maxLines: 15,
-          sendIcon: "send",
-          onSubmit: event "act" { a: args.c.acts.message },
-          onPasteImage: event "act" { a: args.c.acts.paste },
-        ),
-      ),
-      switch args.c.hasImages {
-        true: Padding(padding: [2.0, 4.0, 0.0, 0.0], child: Text(text: args.c.images, style: { fontSize: 11.0, color: data.theme.dim })),
-        default: SizedBox(),
-      },
-      switch args.c.hasSuggestion {
-        true: Suggestion(c: args.c),
-        default: SizedBox(),
-      },
-    ],
-  ),
-);
-
 widget Suggestion = Padding(
   padding: [0.0, 6.0, 0.0, 0.0],
   child: Pressable(
@@ -640,114 +495,20 @@ widget Suggestion = Padding(
     child: Container(
       padding: [10.0, 6.0, 10.0, 6.0],
       decoration: { type: "box", borderRadius: [{ x: 6.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
-      child: Row(
+      child: Column(
+        crossAxisAlignment: "stretch",
         children: [
-          Glyph(icon: "send", size: 12.0, color: data.theme.accent),
-          SizedBox(width: 8.0),
-          Expanded(child: Text(text: args.c.suggestion, maxLines: 2, overflow: "ellipsis", style: { fontSize: 12.0, color: data.theme.dim })),
-          SizedBox(width: 8.0),
-          Text(text: "sugestão do Claude", style: { fontSize: 10.5, color: data.theme.faint }),
+          Text(text: "sugestão do Claude", maxLines: 1, overflow: "ellipsis", style: { fontSize: 10.5, color: data.theme.faint }),
+          Row(
+            children: [
+              Glyph(icon: "send", size: 12.0, color: data.theme.accent),
+              SizedBox(width: 8.0),
+              Expanded(child: Text(text: args.c.suggestion, maxLines: 2, overflow: "ellipsis", style: { fontSize: 12.0, color: data.theme.dim })),
+            ],
+          ),
         ],
       ),
     ),
-  ),
-);
-
-widget Prompted = switch args.c.prompt {
-  true: Gap(child: Text(text: "A aba está num prompt: a resposta fica guardada e vai quando ela sair dele (depois de 1 h, para o gerente).", style: { fontSize: 11.0, color: data.theme.yellow })),
-  default: SizedBox(),
-};
-
-widget Approve = Column(
-  crossAxisAlignment: "stretch",
-  children: [
-    switch args.c.rejecting {
-      true: Answer(c: args.c, act: args.c.acts.answer, hint: "por que rejeitar? (enter manda)"),
-      default: SizedBox(),
-    },
-    Gap(
-      child: Row(
-        children: [
-          Btn(label: "Aprovar", icon: "check", act: args.c.acts.approve, kind: "ok"),
-          SizedBox(width: 6.0),
-          switch args.c.rejecting {
-            true: Btn(label: "cancelar", icon: "close", act: args.c.acts.reject, kind: "sec"),
-            default: Btn(label: "Rejeitar…", icon: "close", act: args.c.acts.reject, kind: "danger"),
-          },
-        ],
-      ),
-    ),
-    Prompted(c: args.c),
-  ],
-);
-
-widget Proofs = Column(
-  crossAxisAlignment: "stretch",
-  children: [
-    switch args.c.hasImages {
-      true: Gap(
-        child: Wrap(
-          spacing: 6.0,
-          runSpacing: 6.0,
-          children: [
-            ...for im in args.c.images:
-              Thumb(im: im, w: switch args.c.state { "done": 56.0, default: 132.0 }, h: switch args.c.state { "done": 36.0, default: 84.0 }),
-            switch args.c.more {
-              "": SizedBox(),
-              default: Pressable(
-                radius: 6.0,
-                color: data.theme.hover,
-                onTap: event "act" { a: args.c.acts.detail },
-                child: Container(width: 48.0, height: switch args.c.state { "done": 36.0, default: 84.0 }, alignment: { x: 0.0, y: 0.0 }, child: Text(text: args.c.more, style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg })),
-              ),
-            },
-          ],
-        ),
-      ),
-      default: SizedBox(),
-    },
-    switch args.c.hasPrs {
-      true: Gap(
-        child: Wrap(
-          spacing: 5.0,
-          runSpacing: 5.0,
-          crossAxisAlignment: "center",
-          children: [
-            switch args.c.branch {
-              "": SizedBox(),
-              default: Row(
-                mainAxisSize: "min",
-                children: [
-                  Glyph(icon: "branch", size: 12.0, color: data.theme.faint),
-                  SizedBox(width: 4.0),
-                  Text(text: args.c.branch, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.0, fontFamily: data.theme.mono, color: data.theme.dim }),
-                ],
-              ),
-            },
-            ...for p in args.c.prs: Pr(p: p),
-          ],
-        ),
-      ),
-      default: SizedBox(),
-    },
-    switch args.c.hasSounds {
-      true: Gap(child: Wrap(spacing: 5.0, runSpacing: 5.0, children: [...for a in args.c.sounds: Chip(icon: "play", label: a.label, act: a.act)])),
-      default: SizedBox(),
-    },
-    switch args.c.hasLog {
-      true: Gap(child: Row(children: [Chip(icon: "report", label: "log", act: args.c.acts.detail)])),
-      default: SizedBox(),
-    },
-  ],
-);
-
-widget Thumb = Pressable(
-  radius: 6.0,
-  onTap: event "act" { a: args.im.act },
-  child: Container(
-    clipBehavior: "antiAlias",
-    decoration: { type: "box", color: data.theme.hover, borderRadius: [{ x: 6.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
-    child: Picture(path: args.im.path, width: args.w, height: args.h, fit: "cover"),
   ),
 );
 
@@ -789,94 +550,6 @@ widget Chip = Pressable(
   ),
 );
 
-widget Notes = Column(
-  crossAxisAlignment: "stretch",
-  children: [
-    Gap(
-      child: Pressable(
-        radius: 4.0,
-        onTap: event "act" { a: args.c.acts.notes },
-        child: Row(
-          children: [
-            Rotation(turns: switch args.c.open { true: 0.25, default: 0.0 }, child: Glyph(icon: "chevron", size: 12.0, color: data.theme.faint)),
-            SizedBox(width: 4.0),
-            Text(text: args.c.notes, style: { fontSize: 11.0, color: data.theme.faint }),
-          ],
-        ),
-      ),
-    ),
-    switch args.c.open {
-      true: Column(
-        crossAxisAlignment: "stretch",
-        children: [
-          ...for b in args.c.bullets:
-            Padding(
-              padding: [16.0, 6.0, 0.0, 0.0],
-              child: Text(text: ["• ", b], style: { fontSize: 12.0, color: data.theme.dim, height: 1.4 }),
-            ),
-        ],
-      ),
-      default: SizedBox(),
-    },
-  ],
-);
-
-widget Done = Box(
-  pad: [12.0, 10.0, 12.0, 10.0],
-  children: [
-    Row(
-      children: [
-        Glyph(icon: "check", size: 14.0, color: data.theme.green),
-        SizedBox(width: 8.0),
-        Text(text: args.c.task, style: { fontSize: 11.0, color: data.theme.dim }),
-        SizedBox(width: 6.0),
-        Expanded(
-          child: Pressable(
-            radius: 4.0,
-            onTap: event "act" { a: args.c.acts.detail },
-            child: Text(text: args.c.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.0, fontWeight: "w500", color: data.theme.fg }),
-          ),
-        ),
-        SizedBox(width: 8.0),
-        Text(text: args.c.age, style: { fontSize: 11.0, color: data.theme.faint }),
-        switch args.c.canMessage {
-          true: Padding(padding: [8.0, 0.0, 0.0, 0.0], child: IconBtn(icon: "send", tip: "mandar mensagem", act: args.c.acts.write)),
-          default: SizedBox(),
-        },
-      ],
-    ),
-    switch args.c.hasHeadline {
-      true: Padding(padding: [0.0, 6.0, 0.0, 0.0], child: Text(text: args.c.headline, maxLines: 2, overflow: "ellipsis", style: { fontSize: 12.0, color: data.theme.dim })),
-      default: SizedBox(),
-    },
-    switch args.c.because {
-      "": SizedBox(),
-      default: Padding(padding: [0.0, 4.0, 0.0, 0.0], child: Text(text: args.c.because, maxLines: 2, overflow: "ellipsis", style: { fontSize: 11.5, color: data.theme.faint })),
-    },
-    switch args.c.writing {
-      true: MessageBox(c: args.c, hint: "mensagem para a sessão"),
-      default: SizedBox(),
-    },
-    Proofs(c: args.c),
-    switch args.c.canClose {
-      true: Gap(
-        child: Wrap(
-          spacing: 6.0,
-          runSpacing: 6.0,
-          children: [
-            Btn(label: "fechar a aba", icon: "close", act: args.c.acts.close, kind: "sec"),
-            Btn(label: "ir para a aba", icon: "terminal", act: args.c.acts.focus, kind: "sec"),
-          ],
-        ),
-      ),
-      default: switch args.c.closed {
-        true: Gap(child: Row(children: [Btn(label: "retomar a conversa", icon: "play", act: args.c.acts.resume, kind: "sec")])),
-        default: SizedBox(),
-      },
-    },
-  ],
-);
-
 widget Reports = Padding(
   padding: [4.0, 0.0, 4.0, 0.0],
   child: Column(
@@ -888,7 +561,7 @@ widget Reports = Padding(
           children: [
             Dot(color: data.theme.green, size: 8.0),
             SizedBox(width: 8.0),
-            Flexible(child: Text(text: data.reports.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg })),
+            Expanded(child: Text(text: data.reports.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg })),
             SizedBox(width: 8.0),
             Pill(text: data.reports.count, tone: "green"),
           ],
@@ -902,7 +575,7 @@ widget Reports = Padding(
           crossAxisAlignment: "center",
           children: [
             Toggle(text: data.reports.prevLabel, act: data.reports.prev, active: false),
-            Text(text: data.reports.day, style: { fontSize: 12.0, fontWeight: "w600", color: data.theme.fg }),
+            Row(mainAxisSize: "min", children: [Text(text: data.reports.day, style: { fontSize: 12.0, fontWeight: "w600", color: data.theme.fg })]),
             switch data.reports.hasNext {
               true: Toggle(text: data.reports.nextLabel, act: data.reports.next, active: false),
               default: SizedBox(),
@@ -963,7 +636,7 @@ widget FactChip = Pressable(
       children: [
         Glyph(icon: args.icon, size: 12.0, color: data.theme.dim),
         SizedBox(width: 5.0),
-        Flexible(child: Text(text: args.label, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.0, color: data.theme.fg })),
+        Text(text: args.label, style: { fontSize: 11.0, color: data.theme.fg }),
       ],
     ),
   ),
@@ -984,12 +657,11 @@ widget ReportRow = Box(
     ),
     Padding(
       padding: [0.0, 6.0, 0.0, 0.0],
-      child: Wrap(
-        spacing: 6.0,
-        runSpacing: 4.0,
-        crossAxisAlignment: "center",
+      child: Column(
+        crossAxisAlignment: "start",
         children: [
           Pill(text: args.r.badge, tone: args.r.tone),
+          SizedBox(height: 4.0),
           Text(text: args.r.by, style: { fontSize: 11.0, color: data.theme.faint }),
         ],
       ),
@@ -1062,14 +734,6 @@ widget Btn = Pressable(
   ),
 );
 
-widget IconBtn = Padding(
-  padding: [0.0, 0.0, 4.0, 0.0],
-  child: Container(
-    decoration: { type: "box", borderRadius: [{ x: 6.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
-    child: IconButton(icon: args.icon, tooltip: args.tip, size: 14.0, extent: 28.0, color: data.theme.fg, onPressed: event "act" { a: args.act }),
-  ),
-);
-
 widget Pill = Container(
   padding: [7.0, 1.0, 7.0, 1.0],
   decoration: { type: "box", color: data.theme.hover, borderRadius: [{ x: 9.0 }] },
@@ -1090,16 +754,9 @@ widget detail = SingleChildScrollView(
           SizedBox(width: 10.0),
           Expanded(child: Text(text: data.title, maxLines: 2, overflow: "ellipsis", style: { fontSize: 17.0, fontWeight: "w600", color: data.theme.fg })),
           SizedBox(width: 10.0),
-          Text(text: data.card.age, style: { fontSize: 12.0, color: data.theme.dim }),
-          SizedBox(width: 10.0),
-          switch data.card.canDismiss {
-            true: Padding(padding: [0.0, 0.0, 6.0, 0.0], child: Btn(label: "dispensar", icon: "check", act: data.card.acts.dismiss, kind: "sec")),
-            default: SizedBox(),
-          },
-          switch data.card.acts.focus {
-            "": SizedBox(),
-            default: Btn(label: "ir para a aba", icon: "open", act: data.card.acts.focus, kind: "sec"),
-          },
+          Pill(text: data.card.badge, tone: data.card.badgeTone),
+          SizedBox(width: 8.0),
+          Text(text: data.card.elapsed, style: { fontSize: 12.0, color: data.theme.dim }),
         ],
       ),
       SizedBox(height: 14.0),
@@ -1110,54 +767,45 @@ widget detail = SingleChildScrollView(
             child: Column(
               crossAxisAlignment: "stretch",
               children: [
-                Label(text: "AGORA"),
-                switch data.card.hasHeadline {
-                  true: Text(text: data.card.headline, style: { fontSize: 15.0, fontWeight: "w600", color: data.theme.fg, height: 1.35 }),
-                  default: SizedBox(),
-                },
-                switch data.card.context {
-                  "": SizedBox(),
-                  default: Padding(padding: [0.0, 4.0, 0.0, 0.0], child: Text(text: data.card.context, style: { fontSize: 12.5, color: data.theme.dim, height: 1.4 })),
-                },
-                switch data.card.hasLive {
-                  true: Live(c: data.card),
-                  default: SizedBox(),
-                },
-                switch data.card.kind {
-                  "command": Command(c: data.card),
-                  "question": Question(c: data.card),
-                  "approve": Approve(c: data.card),
-                  "reply": Reply(c: data.card, full: true),
-                  "resume": Gap(child: Row(children: [Btn(label: "retomar a conversa", icon: "play", act: data.card.acts.resume, kind: "pri")])),
-                  "continue": Gap(child: Row(children: [Btn(label: "continuar", icon: "play", act: data.card.acts.continue, kind: "pri")])),
-                  default: SizedBox(),
-                },
-                switch data.card.hasNotes {
+                switch data.card.hasReason {
                   true: Column(
                     crossAxisAlignment: "stretch",
                     children: [
-                      SizedBox(height: 18.0),
-                      Label(text: "O QUE A SESSÃO FEZ"),
-                      ...for b in data.card.bullets:
-                        Padding(padding: [0.0, 0.0, 0.0, 6.0], child: Text(text: ["• ", b], style: { fontSize: 13.0, color: data.theme.fg, height: 1.45 })),
+                      Label(text: "SUA VEZ"),
+                      Text(text: data.card.reason, style: { fontSize: 15.0, fontWeight: "w600", color: data.theme.fg, height: 1.35 }),
+                      SizedBox(height: 16.0),
                     ],
                   ),
                   default: SizedBox(),
                 },
-                SizedBox(height: 12.0),
-                Label(text: "PROVAS"),
-                Proofs(c: data.card),
-                switch data.hasLog {
-                  true: Gap(
-                    child: Container(
-                      padding: [12.0, 10.0, 12.0, 10.0],
-                      decoration: { type: "box", color: data.theme.hover, borderRadius: [{ x: 6.0 }] },
-                      child: Column(
-                        crossAxisAlignment: "stretch",
-                        children: [...for line in data.log: Text(text: line, style: { fontSize: 11.5, fontFamily: data.theme.mono, color: data.theme.dim })],
+                Label(text: "VOCÊ PEDIU"),
+                Text(text: data.asked, style: { fontSize: 13.0, color: data.theme.fg, height: 1.45 }),
+                switch data.hasReply {
+                  true: Column(
+                    crossAxisAlignment: "stretch",
+                    children: [
+                      SizedBox(height: 16.0),
+                      Label(text: data.replyLabel),
+                      Container(
+                        padding: [12.0, 10.0, 12.0, 10.0],
+                        decoration: { type: "box", color: data.theme.hover, borderRadius: [{ x: 6.0 }] },
+                        child: Text(text: data.reply, style: { fontSize: 12.5, color: data.theme.fg, height: 1.45 }),
                       ),
-                    ),
+                    ],
                   ),
+                  default: SizedBox(),
+                },
+                switch data.card.context {
+                  "": SizedBox(),
+                  default: Padding(padding: [0.0, 10.0, 0.0, 0.0], child: Text(text: data.card.context, style: { fontSize: 12.5, color: data.theme.yellow, height: 1.4 })),
+                },
+                switch data.card.hasFooter {
+                  true: Footer(c: data.card),
+                  default: SizedBox(),
+                },
+                Buttons(c: data.card),
+                switch data.card.writing {
+                  true: WriteBox(c: data.card),
                   default: SizedBox(),
                 },
               ],

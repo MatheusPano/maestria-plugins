@@ -3,6 +3,7 @@
 
 const { bare, isOpen } = require('./links');
 const { PROMPT, RESTING, plain, behindOf, running } = require('./cards');
+const { asksQuestion } = require('./state');
 
 const KEEP = 30;
 const SENT_MS = 10 * 60 * 1000;
@@ -32,22 +33,11 @@ const excerpt = (text) => {
   if (t.length <= REPLY) return { text: t.join(''), cut: false };
   return { text: `${t.slice(0, REPLY - REPLY_TAIL).join('')} […] ${t.slice(-REPLY_TAIL).join('')}`, cut: true };
 };
-const QUESTION = /(?<=\S)\?(?=[\s"'”»)\]*_:…]|$)/;
-const ITEM = /^\s*(?:[-*•]|\d+[.)]|[a-zA-Z][.)])\s/;
-/** A última frase da resposta, pulando a lista de opções que costuma vir depois da pergunta. */
-function lastAsk(text) {
-  const rows = plain(text).split('\n').map((r) => r.trim()).filter(Boolean);
-  let i = rows.length - 1;
-  while (i > 0 && ITEM.test(rows[i])) i--;
-  const row = rows[i] || '';
-  const sentences = row.split(/(?<=[.!?])\s+/);
-  return sentences[sentences.length - 1] || '';
-}
 /** De quem é a vez: pelo estado da aba, pelo erro, por uma pergunta no fim da resposta e por um PR novo. */
 function turnOf(s, fresh, errored = false) {
   if (s.needsYou || PROMPT.has(s.status)) return 'usuário (permissão ou pergunta na aba)';
   if (errored) return 'gerente (erro: mande retomar ou avise)';
-  if (s.reply && s.reply.text && QUESTION.test(lastAsk(s.reply.text))) return 'usuário (a resposta termina com pergunta)';
+  if (s.reply && asksQuestion(s.reply.text)) return 'usuário (a resposta termina com pergunta)';
   if (fresh.length) return 'usuário (PR novo)';
   return 'ninguém (parou por conta própria)';
 }
@@ -169,7 +159,7 @@ function autoable(links, e, sessions, now = Date.now()) {
   const node = links.nodes[e.key];
   const s = node && sessions.find((x) => x.id === node.tabId && isOpen(x));
   if (!s || s.kind !== 'claude' || s.needsYou || PROMPT.has(s.status) || running(s) || behindOf(s)) return false;
-  if (!s.reply || !s.reply.text || QUESTION.test(lastAsk(s.reply.text))) return false;
+  if (!s.reply || !s.reply.text || asksQuestion(s.reply.text)) return false;
   const seen = new Set(node.seenPrs || []);
   return !prsOf(s).some((u) => !seen.has(u));
 }
