@@ -579,3 +579,15 @@ test('cartão esperando você tem uma caixa só: resposta se a aba pergunta, men
   const all = Object.fromEntries(b.cols.flatMap((c) => c.cards).map((c) => [c.title, c]));
   assert.deepEqual(['p', 'a'].map((t) => [all[t].kind, all[t].asks, all[t].canMessage]), [['wait', false, true], ['wait', true, false]]);
 });
+
+test('a card whose headline repeats the question does not show the question again under it', () => {
+  const l = new Links({}, () => 0);
+  const g = l.add({ tabId: 'g', name: 'g', manager: true });
+  const k = l.add({ tabId: 'w', parent: g, name: 'w' });
+  const ask = (headline) => {
+    l.nodes[k].card = { state: 'needs_you', headline, at: min(5), since: min(5), action: { kind: 'question', text: 'Qual banner usar?', options: [] } };
+    return board(l, g, [{ id: 'w', kind: 'claude', title: 'w', status: 'idle' }], {}, NOW).cols[0].cards[0].context;
+  };
+  assert.equal(ask('qual banner usar'), '');
+  assert.equal(ask('Banner da home'), 'Qual banner usar?');
+});

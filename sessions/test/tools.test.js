@@ -132,7 +132,7 @@ test('sessions_list defaults to the live claude sessions under the caller, with 
   await tools.handle('sessions_open', { cwd: '/srv/app', name: 'D' }, ctx);
   ctx.links.add({ tabId: 'sleepy', parent: ctx.links.byTab('me'), name: 'F' });
   const res = body(await tools.handle('sessions_list', {}, ctx));
-  assert.deepEqual(res.sessions, [{ tabId: 'tab9', title: 'D', status: 'waitingAnswer', needsYou: true, branch: null, lastMessage: 'pergunta?' }]);
+  assert.deepEqual(res.sessions, [{ tabId: 'tab9', title: 'D', status: 'waitingAnswer', needsYou: true, lastMessage: 'pergunta?' }]);
   assert.equal(res.hibernated, 1);
 });
 
@@ -167,7 +167,7 @@ test('sessions_send manda pro terminal e recusa quando não dá', async () => {
   const ctx = makeCtx({ sessions });
   const res = await tools.handle('sessions_send', { tabId: 'ok', text: ' vai ' }, ctx);
   assert.deepEqual(ctx.calls.at(-1), { method: 'terminal.sendText', params: { tabId: 'ok', text: 'vai', submit: true } });
-  assert.equal(body(res).sent, true);
+  assert.equal(body(res).delivered, null, 'no sent log: delivery unknown');
   for (const args of [{ tabId: 'me', text: 'x' }, { tabId: 'nada', text: 'x' }, { tabId: 'sh', text: 'x' }, { tabId: 'zz', text: 'x' }, { tabId: 'ask', text: 'x' }, { tabId: 'ok', text: ' ' }]) {
     ctx.calls.length = 0;
     const r = await tools.handle('sessions_send', args, ctx);
@@ -287,12 +287,11 @@ test('as respostas dadas nos cartões chegam uma vez ao gerente, no sessions_lis
   const ctx = makeCtx({ sessions: worker });
   await tools.handle('sessions_card', { tabId: 'w', state: 'needs_you' }, ctx);
   const me = ctx.links.nodes[ctx.links.byTab('me')];
-  const answer = { tabId: 'w', title: 'w', text: 'A', at: 1, via: 'terminal' };
-  me.inbox = [answer];
-  assert.deepEqual(body(await tools.handle('sessions_list', {}, ctx)).answers, [answer]);
+  me.inbox = [{ tabId: 'w', title: 'w', text: 'A', at: 1, via: 'terminal' }];
+  assert.deepEqual(body(await tools.handle('sessions_list', {}, ctx)).answers, [{ tabId: 'w', title: 'w', text: 'A' }]);
   assert.equal(body(await tools.handle('sessions_list', {}, ctx)).answers, undefined);
   me.inbox = [{ tabId: 'w', title: 'w', text: 'B', at: 2, via: 'manager' }];
-  assert.equal(body(await tools.handle('sessions_card', { tabId: 'w', state: 'working' }, ctx)).answers[0].text, 'B');
+  assert.deepEqual(body(await tools.handle('sessions_card', { tabId: 'w', state: 'working' }, ctx)).answers, [{ tabId: 'w', title: 'w', text: 'B', via: 'manager' }]);
 });
 
 test('sessions_card com prova inválida não transforma quem chama em gerente', async () => {
@@ -318,7 +317,7 @@ test('sessions_close fecha só uma sessão da sua árvore que terminou o turno',
   ctx.links.add({ tabId: 'outro', name: 'outro', manager: true });
   ctx.links.add({ tabId: 'alheia', parent: ctx.links.byTab('outro'), name: 'alheia' });
   const closed = () => ctx.calls.filter((c) => c.method === 'session.close').map((c) => c.params.tabId);
-  for (const t of ['pronta', 'dorme']) assert.deepEqual(body(await tools.handle('sessions_close', { tabId: t }, ctx)), { tabId: t, closed: true });
+  for (const t of ['pronta', 'dorme']) assert.deepEqual(body(await tools.handle('sessions_close', { tabId: t }, ctx)), { closed: true });
   for (const [t, re] of [['ocupada', /Rodando/], ['prompt', /Permissão/], ['alheia', /árvore/], ['me', /própria/], [undefined, /obrigatório/]]) {
     const r = await tools.handle('sessions_close', { tabId: t }, ctx);
     assert.equal(r.isError, true, t);
@@ -392,7 +391,7 @@ test('sessions_list traz o estado do cartão de cada sessão e as novidades da f
   const me = ctx.links.byTab('me');
   ctx.links.nodes[me].events = [{ key: ctx.links.byTab('w'), kind: 'direct', text: 'para', at: 1 }];
   const first = body(await tools.handle('sessions_list', { mine: true }, ctx));
-  assert.deepEqual([first.sessions[0].cardState, first.sessions[0].cardHeadline], ['needs_you', 'merge o PR']);
+  assert.deepEqual([first.sessions[0].cardState, first.sessions[0].cardHeadline, first.sessions[0].cardAuto], ['needs_you', undefined, undefined], 'the headline the manager wrote is not sent back');
   assert.deepEqual(first.events, ['- O usuário escreveu direto para "w": "para"']);
   assert.equal(body(await tools.handle('sessions_list', { mine: true }, ctx)).events, undefined);
 });
@@ -450,17 +449,15 @@ test('sessions_send confirms delivery by the prompt hook, also into a running tu
     return request(m, p);
   };
   const first = body(await tools.handle('sessions_send', { tabId: 'w', text: 'use v2' }, ctx));
-  assert.deepEqual([first.delivered, first.wasBusy], [true, true]);
-  assert.match(first.intoRunningTurn, /next step/);
+  assert.deepEqual([first.delivered, first.intoRunningTurn], [true, true]);
   hooked = false;
   const second = body(await tools.handle('sessions_send', { tabId: 'w', text: 'no, v3' }, ctx));
   assert.equal(second.delivered, false);
-  assert.match(second.notConfirmed, /unconfirmedSends/);
   const third = body(await tools.handle('sessions_send', { tabId: 'w', text: 'and v4' }, ctx));
   assert.deepEqual(third.earlierUnconfirmed, ['no, v3']);
   ctx.links.add({ tabId: 'w', parent: ctx.links.ensure('me', 'g').key, name: 'w' });
   const listed = body(await tools.handle('sessions_list', {}, ctx)).sessions.find((s) => s.tabId === 'w');
-  assert.deepEqual(listed.unconfirmedSends.map((q) => q.text), ['no, v3', 'and v4']);
+  assert.deepEqual(listed.unconfirmedSends, ['no, v3', 'and v4']);
 });
 
 test('an old tabId from before a Maestria restart reaches the same conversation under its new tabId', async () => {
@@ -473,11 +470,10 @@ test('an old tabId from before a Maestria restart reaches the same conversation 
   const w = ctx.links.add({ tabId: 'old', parent: g, name: 'w' });
   ctx.links.nodes[w].sessionId = 'sw';
   const res = body(await tools.handle('sessions_send', { tabId: 'old', text: 'go on' }, ctx));
-  assert.equal(res.tabId, 'new');
-  assert.deepEqual([res.tabIdChanged.from, res.tabIdChanged.to], ['old', 'new']);
+  assert.deepEqual(res.tabIdChanged, { from: 'old', to: 'new' });
   assert.deepEqual(ctx.calls.find((c) => c.method === 'terminal.sendText').params, { tabId: 'new', text: 'go on', submit: true });
   const card = body(await tools.handle('sessions_card', { tabId: 'old', state: 'working', headline: 'x' }, ctx));
-  assert.equal(card.tabId, 'new');
+  assert.equal(card.tabIdChanged.to, 'new');
   assert.equal(ctx.links.nodes[w].card.headline, 'x');
   assert.equal(ctx.links.current('nobody'), null);
 });
@@ -494,5 +490,35 @@ test('sessions_list shows what the panel shows when the tab ended mid-turn under
   const s = body(await tools.handle('sessions_list', {}, ctx)).sessions.find((x) => x.tabId === 'w');
   assert.equal(s.cardState, 'working');
   assert.equal(s.cardShows, 'needs_you');
-  assert.match(s.cardFlag, /^interrupted/);
+  assert.equal(s.cardFlag, 'interrupted');
+});
+
+test('sessions_send and sessions_close take tabIds: one result per tab, a failure does not stop the others', async () => {
+  const sessions = [
+    { id: 'me', kind: 'claude', title: 'g' },
+    { id: 'a', kind: 'claude', title: 'a', status: 'idle' },
+    { id: 'b', kind: 'claude', title: 'b', status: 'idle' },
+    { id: 'sh', kind: 'shell', title: 'sh' },
+  ];
+  const ctx = makeCtx({ sessions });
+  const me = ctx.links.add({ tabId: 'me', name: 'g', manager: true });
+  for (const t of ['a', 'b']) ctx.links.add({ tabId: t, parent: me, name: t });
+  const sent = body(await tools.handle('sessions_send', { tabIds: ['a', 'sh', 'b', 'a'], text: 'rebase on main' }, ctx));
+  assert.deepEqual(sent.results.map((r) => [r.tabId, Boolean(r.error)]), [['a', false], ['sh', true], ['b', false]]);
+  assert.deepEqual(ctx.calls.filter((c) => c.method === 'terminal.sendText').map((c) => c.params.tabId), ['a', 'b']);
+  const closed = body(await tools.handle('sessions_close', { tabIds: ['a', 'b'] }, ctx));
+  assert.deepEqual(closed.results, [{ tabId: 'a', closed: true }, { tabId: 'b', closed: true }]);
+  for (const args of [{ tabIds: [], text: 'x' }, { tabIds: ['a'], tabId: 'a', text: 'x' }, { text: 'x' }]) assert.equal((await tools.handle('sessions_send', args, ctx)).isError, true);
+});
+
+test('sessions_card keeps the title short: a headline that repeats the question is dropped, a long one is flagged', async () => {
+  const ctx = makeCtx({ sessions: [{ id: 'me', kind: 'claude', title: 'g' }, { id: 'w', kind: 'claude', title: 'w', status: 'idle' }] });
+  const first = body(await tools.handle('sessions_card', { tabId: 'w', state: 'needs_you', headline: 'Qual banner usar?', action: { kind: 'question', text: 'qual banner usar', options: [{ label: 'azul' }] } }, ctx));
+  const w = ctx.links.nodes[ctx.links.byTab('w')];
+  assert.equal(w.card.headline, null);
+  assert.deepEqual(Object.keys(first).sort(), ['link', 'panel']);
+  const long = 'x'.repeat(130);
+  const second = body(await tools.handle('sessions_card', { tabId: 'w', state: 'working', headline: long }, ctx));
+  assert.equal(w.card.headline, long);
+  assert.match(second.warnings[0], /130 chars/);
 });

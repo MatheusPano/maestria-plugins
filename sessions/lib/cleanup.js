@@ -3,7 +3,7 @@
 // que não têm nada para você: cartão feito e sem cartão. Cada uma fechada vai para o histórico.
 
 const { bare, isOpen } = require('./links');
-const { taskOf, split, plain, agentsOf } = require('./cards');
+const { taskOf, split, plain, agentsOf, closable } = require('./cards');
 
 const HOUR = 3600 * 1000;
 const IDLES = [
@@ -20,7 +20,10 @@ const GROUPS = [
 ];
 
 const idleOf = (id) => (IDLES.find((i) => i.id === id) || IDLES[1]).ms;
-const parked = (s) => s.kind === 'claude' && Boolean(s.sessionId) && (s.hibernated || s.exited) && !s.focused && !s.onScreen && !agentsOf(s);
+/** Hibernated or ended; with [within] (one manager's tabs), also a tab at rest, if it is one of those. */
+const parked = (s, within = null) =>
+  s.kind === 'claude' && Boolean(s.sessionId) && !s.focused && !s.onScreen && !agentsOf(s) &&
+  (within ? within.has(s.id) && (s.hibernated || s.exited || closable(s)) : Boolean(s.hibernated || s.exited));
 
 function age(ms) {
   const h = Math.floor(ms / HOUR);
@@ -28,14 +31,14 @@ function age(ms) {
 }
 
 /** As abas paradas há mais de [idle], com o grupo, o porquê e há quanto tempo; [touched] diz quando a conversa mexeu por último. */
-function candidates(links, sessions, { idle = DEFAULT_IDLE, now = Date.now(), touched = () => null } = {}) {
+function candidates(links, sessions, { idle = DEFAULT_IDLE, now = Date.now(), touched = () => null, within = null } = {}) {
   const out = [];
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const leads = (key) => links.subtree(key).slice(1).some((k) => {
     const t = byId.get(links.nodes[k].tabId);
     return Boolean(t && isOpen(t));
   });
-  for (const s of sessions.filter(parked)) {
+  for (const s of sessions.filter((x) => parked(x, within))) {
     const at = touched(s) || Date.parse(s.startedAt) || 0;
     if (!at || now - at < idleOf(idle)) continue;
     const key = links.byTab(s.id);

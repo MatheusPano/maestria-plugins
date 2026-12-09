@@ -882,7 +882,7 @@ test('fim de turno só acorda o gerente quando a sessão parou de vez; a aba fec
     await changed();
     const got = toManager(before);
     assert.equal(got.length, 1);
-    assert.match(got[0], /^\[sessions\] 1 sessão pede você[\s\S]*"st" \[tabId st\] parou há 1 min[\s\S]*cartão: working "rodando" → atualize/);
+    assert.match(got[0], /^\[sessions\] 1 sessão pede você[\s\S]*"st" \[tabId st\] parou há 1 min[\s\S]*cartão: working → atualize/);
 
     const mark = calls.length;
     sessions.splice(sessions.indexOf(tab), 1);
@@ -997,4 +997,105 @@ test('the big editor opens on the same field, sends like the card box and closes
   assert.deepEqual([shown().editor.show, shown().editor.input, shown().editor.submit], [true, `tell-${g}`, `tell:${g}`]);
   await act('collapse');
   assert.deepEqual([shown().editor.show, shown().canTell], [false, true]);
+});
+
+test('the manager menu renames the manager and its tab, and the panel shows the same menu', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
+  handlers.req.initialize({ dataDir });
+  await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'w', state: 'working', headline: 'x' } });
+  const nodes = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
+  const g = Object.keys(nodes()).find((k) => nodes()[k].tabId === 'g');
+  const act = async (viewId, a) => {
+    handlers.note['view.action']({ viewId, action: 'act', values: { a } });
+    await new Promise((r) => setTimeout(r, 400));
+  };
+  await act('sidebar', `panel:${g}`);
+  const shown = calls.filter(([m, p]) => (m === 'view.open' || m === 'view.update') && p.viewId === 'painel').pop()[1].data;
+  assert.deepEqual(shown.menu.map((m) => m.action), [`mrename:${g}`, `mclean:${g}`, `mremove:${g}`]);
+  queue['window.input'] = [null];
+  await act('painel', `mrename:${g}`);
+  assert.notEqual(nodes()[g].name, 'tarefas', 'cancel changes nothing');
+  queue['window.input'] = ['  tarefas  '];
+  const mark = calls.length;
+  await act('painel', `mrename:${g}`);
+  assert.equal(nodes()[g].name, 'tarefas');
+  const renames = calls.slice(mark).filter(([m]) => m === 'session.rename').map(([, p]) => p);
+  assert.deepEqual(renames.map((p) => p.tabId), ['g']);
+  assert.match(renames[0].title, /^\S+ \[G\] tarefas$/);
+});
+
+test('removing a manager asks first; "close" sends the tree to the history, "release" leaves the tabs open and unmarked', async () => {
+  const extra = [
+    { id: 'r1', kind: 'claude', title: 'r1', status: 'idle', sessionId: 's-r1' },
+    { id: 'r2', kind: 'claude', title: 'r2', status: 'tool', sessionId: 's-r2' },
+  ];
+  sessions.push(...extra);
+  const act = async (a) => {
+    handlers.note['view.action']({ viewId: 'sidebar', action: 'act', values: { a } });
+    await new Promise((r) => setTimeout(r, 400));
+  };
+  try {
+    for (const choice of ['busy', 'cancel', 'close', 'release']) {
+      const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
+      handlers.req.initialize({ dataDir });
+      sessions.push({ id: 'm', kind: 'claude', title: 'm', status: choice === 'busy' ? 'tool' : 'idle', sessionId: 's-m' });
+      for (const tabId of ['r1', 'r2']) await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'm', args: { tabId, state: 'working', headline: 'x' } });
+      const read = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8'));
+      const m = Object.keys(read().nodes).find((k) => read().nodes[k].tabId === 'm');
+      queue['window.pick'] = [choice];
+      const mark = calls.length;
+      await act(`mremove:${m}`);
+      const after = calls.slice(mark);
+      if (choice === 'busy') {
+        assert.equal(after.some(([x]) => x === 'window.pick'), false);
+        assert.ok(after.some(([x, p]) => x === 'window.showBanner' && /está trabalhando/.test(p.text)));
+        assert.equal(Object.keys(read().nodes).length, 3);
+        sessions.splice(sessions.findIndex((s) => s.id === 'm'), 1);
+        continue;
+      }
+      const pick = after.find(([x]) => x === 'window.pick')[1];
+      assert.deepEqual(pick.items.map((i) => i.value), ['close', 'release', 'cancel']);
+      const closes = after.filter(([x]) => x === 'session.close').map(([, p]) => p.tabId);
+      const tints = after.filter(([x, p]) => x === 'session.tint' && p.tint === null).map(([, p]) => p.tabId);
+      const left = Object.values(read().nodes).map((n) => n.tabId);
+      if (choice === 'cancel') {
+        assert.deepEqual([closes, left.sort()], [[], ['m', 'r1', 'r2']]);
+      } else if (choice === 'close') {
+        assert.deepEqual(closes, ['m', 'r1'], 'r2 is running: it stays open');
+        assert.deepEqual(tints, ['r2']);
+        assert.deepEqual(read().history.map((h) => [h.tabId, h.by]).sort(), [['m', 'você, removendo o gerente'], ['r1', 'você, removendo o gerente']]);
+        assert.deepEqual(left, []);
+        assert.ok(after.some(([x, p]) => x === 'window.showBanner' && /2 abas fechadas e guardadas no histórico; 1 ficou aberta/.test(p.text)));
+      } else {
+        assert.deepEqual([closes, tints.sort(), left], [[], ['m', 'r1', 'r2'], []]);
+      }
+      sessions.splice(sessions.findIndex((s) => s.id === 'm'), 1);
+    }
+  } finally {
+    for (const t of extra) if (sessions.includes(t)) sessions.splice(sessions.indexOf(t), 1);
+  }
+});
+
+test('"fechar as paradas deste gerente" opens the cleanup on that tree only, with the tabs at rest included', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
+  handlers.req.initialize({ dataDir });
+  const old = new Date(Date.now() - 5 * 24 * 3600 * 1000).toISOString();
+  const tabs = [
+    { id: 'q1', kind: 'claude', title: 'q1', status: 'idle', sessionId: 's-q1', startedAt: old },
+    { id: 'q2', kind: 'claude', title: 'q2', status: 'idle', hibernated: true, sessionId: 's-q2', startedAt: old },
+  ];
+  sessions.push(...tabs);
+  try {
+    await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: 'q1', state: 'needs_you', headline: 'merge?' } });
+    const nodes = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
+    const g = Object.keys(nodes).find((k) => nodes[k].tabId === 'g');
+    handlers.note['view.action']({ viewId: 'sidebar', action: 'act', values: { a: `mclean:${g}` } });
+    await new Promise((r) => setTimeout(r, 200));
+    const open = calls.filter(([m, p]) => m === 'view.open' && p.viewId === 'limpeza').pop()[1];
+    assert.match(open.title, /^fechar as paradas de /);
+    const items = open.data.groups.flatMap((x) => x.items.map((i) => i.tabId));
+    assert.deepEqual(items, ['q1'], 'q2 is not in this tree; q1 is idle, not hibernated, and still comes');
+  } finally {
+    for (const t of tabs) sessions.splice(sessions.indexOf(t), 1);
+  }
 });
