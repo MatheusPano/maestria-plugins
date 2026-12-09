@@ -29,6 +29,14 @@ test('quem espera você ganha do cartão; sem cartão, o status ao vivo decide',
   assert.equal(taskOf({ title: 'faz a task#88832', branch: '' }), 'TASK#88832');
 });
 
+test('cartão "precisa de você" sem ação vira "rodando" quando a aba voltou a rodar; com pergunta pendente continua esperando', () => {
+  const ask = { state: 'needs_you', action: { kind: 'question', text: 'sigo?' } };
+  assert.equal(stateOf({ state: 'needs_you' }, { id: 'a', status: 'tool' }, NOW), 'working');
+  assert.equal(stateOf({ state: 'needs_you' }, { id: 'a', status: 'ready' }, NOW), 'needs_you');
+  assert.equal(stateOf(ask, { id: 'a', status: 'tool' }, NOW), 'needs_you');
+  assert.equal(stateOf({ state: 'needs_you' }, { id: 'a', status: 'waitingAnswer', needsYou: true }, NOW), 'needs_you');
+});
+
 test('sessão hibernada, encerrada ou fechada não está trabalhando; cartão "working" dela vira interrompida; dispensado fica em Feito mesmo rodando', () => {
   assert.equal(stateOf(null, { status: 'ended', hibernated: true }), 'done');
   assert.equal(stateOf({ state: 'done' }, { status: 'ended', hibernated: true }), 'done');
@@ -340,7 +348,7 @@ test('cartão "feito" de uma sessão que voltou a rodar aparece em Trabalhando',
   assert.equal(stateOf({ state: 'done' }, { status: 'tool' }), 'working');
   assert.equal(stateOf({ state: 'done' }, { status: 'idle' }), 'done');
   assert.equal(stateOf({ state: 'done' }, null), 'done');
-  assert.equal(stateOf({ state: 'needs_you' }, { status: 'tool' }), 'needs_you');
+  assert.equal(stateOf({ state: 'needs_you' }, { status: 'tool' }), 'working');
   const { l, g, kid } = setup();
   kid('w', { state: 'done', headline: 'PR aberto', at: NOW, doneAt: NOW });
   const c = cols(board(l, g, [{ id: 'g' }, { id: 'w', title: 'w', status: 'tool', activity: { lastTool: 'Bash npm test' } }], {}, NOW));

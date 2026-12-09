@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { kinds } from './kinds.mjs';
 
 const MANIFEST = 'maestria-plugin.json';
 const CATALOG_TAG = 'catalog';
@@ -39,20 +40,6 @@ const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest(
 
 const readManifest = (dir) => JSON.parse(readFileSync(join(dir, MANIFEST), 'utf8'));
 
-// Tema, recurso ou os dois, pelo mesmo critério do PluginManifest.kinds da
-// Maestria: temas declarados fazem um tema; processo, comandos, aba, tela,
-// configurações ou sugestões fazem um recurso.
-const kinds = (m) => {
-  const c = m.contributes ?? {};
-  const feature =
-    (typeof m.main === 'string' ? m.main.trim() !== '' : m.main?.length > 0) ||
-    c.commands?.length > 0 ||
-    c.settings?.length > 0 ||
-    Boolean(c.sidebar) ||
-    Boolean(c.screen) ||
-    c.suggestions != null;
-  return [...(c.themes?.length > 0 ? ['theme'] : []), ...(feature ? ['feature'] : [])];
-};
 
 // O que o catálogo mostra antes de instalar, igual pra plugins daqui e de fora.
 const summary = (m) => ({
@@ -92,9 +79,19 @@ const notesFor = (dir) => {
   return log || '- primeira versão';
 };
 
+const RUST_EXCLUDES = ['src', 'target', 'tests', 'Cargo.toml', 'Cargo.lock'];
+
+const missingBinaries = (dir, manifest) => {
+  if (!manifest.main || typeof manifest.main !== 'object' || Array.isArray(manifest.main)) return [];
+  return Object.keys(manifest.main).filter((plat) => !existsSync(join(root, dir, 'bin', plat)));
+};
+
 const zipPlugin = (dir, file) => {
+  const excludes = existsSync(join(root, dir, 'Cargo.toml'))
+    ? RUST_EXCLUDES.flatMap((name) => [`${dir}/${name}`, `${dir}/${name}/*`])
+    : [];
   rmSync(file, { force: true });
-  run('zip', ['-qr', '-X', file, dir, '-x', '*.DS_Store', '*/node_modules/*']);
+  run('zip', ['-qr', '-X', file, dir, '-x', '*.DS_Store', '*/node_modules/*', ...excludes]);
 };
 
 const localEntry = (dir, previous) => {
@@ -107,8 +104,10 @@ const localEntry = (dir, previous) => {
     url: `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${asset}`,
   };
   const file = join(dist, asset);
+  const missing = missingBinaries(dir, manifest);
 
   if (dryRun) {
+    if (missing.length) console.warn(`aviso: ${dir}: faltam os binários de ${missing.join(', ')} em bin/`);
     zipPlugin(dir, file);
     console.log(`${tag}: ${asset} (dry-run)`);
     return { ...entry, sha256: sha256(file) };
@@ -116,6 +115,10 @@ const localEntry = (dir, previous) => {
 
   const released = tryRun('gh', ['release', 'view', tag, '--json', 'tagName']) !== null;
   if (!released) {
+    if (missing.length) {
+      console.warn(`${tag}: pulada, faltam os binários de ${missing.join(', ')} em bin/`);
+      return null;
+    }
     zipPlugin(dir, file);
     run('gh', [
       'release', 'create', tag, file,
@@ -177,7 +180,9 @@ const publishCatalog = (catalog) => {
 
 mkdirSync(dist, { recursive: true });
 const previous = previousCatalog();
-const local = pluginDirs().map((dir) => localEntry(dir, previous));
+const local = pluginDirs()
+  .map((dir) => localEntry(dir, previous))
+  .filter(Boolean);
 
 const externalFile = join(root, 'external.json');
 const external = existsSync(externalFile) ? JSON.parse(readFileSync(externalFile, 'utf8')).plugins : [];

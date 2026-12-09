@@ -1,0 +1,345 @@
+{
+  "id": "maestria.desktops",
+  "name": "Desktops",
+  "version": "1.2.0",
+  "description": "Desktops como os do Hyprland: o 1 é a tela de sessões de sempre e do 2 ao 9 são telas livres que só existem enquanto têm abas (ou você está nelas). Ctrl+Alt+N vai para o desktop N, Ctrl+Alt+Shift+N manda a aba em foco para ele sem seguir, Ctrl+Alt+Super+N replica a aba nele (ela fica nos dois), Ctrl+Alt+PgDn/PgUp passa para o próximo ou anterior e Ctrl+Alt+` volta ao anterior. A lateral de sessões mostra só as abas do desktop atual, com um seletor no topo que avisa onde há um claude esperando você (com a opção de mostrar os 9, os vazios apagados). Nas configurações dá para escolher as pastas que a lateral mostra em cada desktop (vazio = todas).",
+  "icon": "icons/desktops.svg",
+  "maestria": "3.10.0",
+  "main": {
+    "linux-x64": [
+      "bin/linux-x64/desktops"
+    ],
+    "linux-arm64": [
+      "bin/linux-arm64/desktops"
+    ],
+    "darwin-x64": [
+      "bin/darwin-x64/desktops"
+    ],
+    "darwin-arm64": [
+      "bin/darwin-arm64/desktops"
+    ],
+    "windows-x64": [
+      "bin/windows-x64/desktops.exe"
+    ]
+  },
+  "activationEvents": [
+    "onStartup"
+  ],
+  "permissions": [
+    "layout"
+  ],
+  "contributes": {
+    "sidebar": true,
+    "commands": [
+      {
+        "id": "goto",
+        "title": "desktops: ir para o desktop"
+      },
+      {
+        "id": "send",
+        "title": "desktops: mandar a aba para o desktop"
+      },
+      {
+        "id": "replicate",
+        "title": "desktops: mandar e replicar a aba no desktop"
+      },
+      {
+        "id": "next",
+        "title": "desktops: próximo desktop"
+      },
+      {
+        "id": "prev",
+        "title": "desktops: desktop anterior"
+      },
+      {
+        "id": "last",
+        "title": "desktops: voltar ao desktop anterior"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "goto",
+        "key": "ctrl+alt+1",
+        "args": {
+          "n": 1
+        }
+      },
+      {
+        "command": "goto",
+        "key": "ctrl+alt+2",
+        "args": {
+          "n": 2
+        }
+      },
+      {
+        "command": "goto",
+        "key": "ctrl+alt+3",
+        "args": {
+          "n": 3
+        }
+      },
+      {
+        "command": "goto",
+        "key": "ctrl+alt+4",
+        "args": {
+          "n": 4
+        }
+      },
+      {
+        "command": "goto",
+        "key": "ctrl+alt+5",
+        "args": {
+          "n": 5
+        }
+      },
+      {
+        "command": "goto",
+        "key": "ctrl+alt+6",
+        "args": {
+          "n": 6
+        }
+      },
+      {
+        "command": "goto",
+        "key": "ctrl+alt+7",
+        "args": {
+          "n": 7
+        }
+      },
+      {
+        "command": "goto",
+        "key": "ctrl+alt+8",
+        "args": {
+          "n": 8
+        }
+      },
+      {
+        "command": "goto",
+        "key": "ctrl+alt+9",
+        "args": {
+          "n": 9
+        }
+      },
+      {
+        "command": "send",
+        "key": "ctrl+alt+shift+1",
+        "args": {
+          "n": 1
+        }
+      },
+      {
+        "command": "send",
+        "key": "ctrl+alt+shift+2",
+        "args": {
+          "n": 2
+        }
+      },
+      {
+        "command": "send",
+        "key": "ctrl+alt+shift+3",
+        "args": {
+          "n": 3
+        }
+      },
+      {
+        "command": "send",
+        "key": "ctrl+alt+shift+4",
+        "args": {
+          "n": 4
+        }
+      },
+      {
+        "command": "send",
+        "key": "ctrl+alt+shift+5",
+        "args": {
+          "n": 5
+        }
+      },
+      {
+        "command": "send",
+        "key": "ctrl+alt+shift+6",
+        "args": {
+          "n": 6
+        }
+      },
+      {
+        "command": "send",
+        "key": "ctrl+alt+shift+7",
+        "args": {
+          "n": 7
+        }
+      },
+      {
+        "command": "send",
+        "key": "ctrl+alt+shift+8",
+        "args": {
+          "n": 8
+        }
+      },
+      {
+        "command": "send",
+        "key": "ctrl+alt+shift+9",
+        "args": {
+          "n": 9
+        }
+      },
+      {
+        "command": "replicate",
+        "key": "ctrl+alt+super+1",
+        "args": {
+          "n": 1
+        }
+      },
+      {
+        "command": "replicate",
+        "key": "ctrl+alt+super+2",
+        "args": {
+          "n": 2
+        }
+      },
+      {
+        "command": "replicate",
+        "key": "ctrl+alt+super+3",
+        "args": {
+          "n": 3
+        }
+      },
+      {
+        "command": "replicate",
+        "key": "ctrl+alt+super+4",
+        "args": {
+          "n": 4
+        }
+      },
+      {
+        "command": "replicate",
+        "key": "ctrl+alt+super+5",
+        "args": {
+          "n": 5
+        }
+      },
+      {
+        "command": "replicate",
+        "key": "ctrl+alt+super+6",
+        "args": {
+          "n": 6
+        }
+      },
+      {
+        "command": "replicate",
+        "key": "ctrl+alt+super+7",
+        "args": {
+          "n": 7
+        }
+      },
+      {
+        "command": "replicate",
+        "key": "ctrl+alt+super+8",
+        "args": {
+          "n": 8
+        }
+      },
+      {
+        "command": "replicate",
+        "key": "ctrl+alt+super+9",
+        "args": {
+          "n": 9
+        }
+      },
+      {
+        "command": "next",
+        "key": "ctrl+alt+pagedown"
+      },
+      {
+        "command": "prev",
+        "key": "ctrl+alt+pageup"
+      },
+      {
+        "command": "last",
+        "key": "ctrl+alt+`"
+      }
+    ],
+    "settings": [
+      {
+        "id": "allDesktops",
+        "type": "boolean",
+        "default": false,
+        "group": "faixa",
+        "title": "mostrar os 9 desktops na faixa",
+        "description": "a faixa no topo da lateral mostra do 1 ao 9 sempre, com os desktops vazios apagados (dá para clicar neles do mesmo jeito). Desligado, ela só mostra os que têm abas e o atual."
+      },
+      {
+        "id": "folders1",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 1",
+        "description": "as pastas que a lateral mostra no desktop 1 (a tela de sessões). Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      },
+      {
+        "id": "folders2",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 2",
+        "description": "as pastas que a lateral mostra no desktop 2. Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      },
+      {
+        "id": "folders3",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 3",
+        "description": "as pastas que a lateral mostra no desktop 3. Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      },
+      {
+        "id": "folders4",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 4",
+        "description": "as pastas que a lateral mostra no desktop 4. Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      },
+      {
+        "id": "folders5",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 5",
+        "description": "as pastas que a lateral mostra no desktop 5. Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      },
+      {
+        "id": "folders6",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 6",
+        "description": "as pastas que a lateral mostra no desktop 6. Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      },
+      {
+        "id": "folders7",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 7",
+        "description": "as pastas que a lateral mostra no desktop 7. Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      },
+      {
+        "id": "folders8",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 8",
+        "description": "as pastas que a lateral mostra no desktop 8. Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      },
+      {
+        "id": "folders9",
+        "type": "folders",
+        "default": [],
+        "group": "pastas por desktop",
+        "title": "pastas do desktop 9",
+        "description": "as pastas que a lateral mostra no desktop 9. Vazio = todas as pastas. Uma pasta fora da lista ainda aparece enquanto tiver aba neste desktop."
+      }
+    ]
+  }
+}

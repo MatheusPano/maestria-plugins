@@ -1,0 +1,343 @@
+{
+  "id": "maestria.control",
+  "name": "Control",
+  "version": "1.0.0",
+  "description": "Deixa o claude dirigir a Maestria: abrir, fechar e renomear abas, arrumar os painéis, trocar de tela, ler e digitar em terminais, rodar ações do app e mudar configurações.",
+  "icon": "icons/control.svg",
+  "maestria": "3.10.0",
+  "main": {
+    "linux-x64": [
+      "bin/linux-x64/control"
+    ],
+    "linux-arm64": [
+      "bin/linux-arm64/control"
+    ],
+    "darwin-x64": [
+      "bin/darwin-x64/control"
+    ],
+    "darwin-arm64": [
+      "bin/darwin-arm64/control"
+    ],
+    "windows-x64": [
+      "bin/windows-x64/control.exe"
+    ]
+  },
+  "activationEvents": [
+    "onTool:control_state",
+    "onTool:control_tabs",
+    "onTool:control_close_tab",
+    "onTool:control_layout",
+    "onTool:control_screens",
+    "onTool:control_terminal",
+    "onTool:control_app",
+    "onTool:control_set_setting"
+  ],
+  "permissions": [
+    "layout",
+    "terminal.read",
+    "terminal.write",
+    "sessions.create",
+    "sessions.close",
+    "app.control"
+  ],
+  "contributes": {
+    "tools": [
+      {
+        "name": "control_state",
+        "description": "Snapshot of the Maestria app as compact JSON: screens (id, title, current, tabs), the current screen's layout tree with focused/zoomed tab, all sessions (id, title, kind, screen...) and the focused session. Call it first to learn tab ids.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "control_tabs",
+        "description": "Manage tabs. open_claude (cwd?, prompt?, title?) and open_shell (cwd?, command?, title?) open a tab and return {tabId}; open_file (path) opens a file in a reader tab and returns {tabId}; focus (tabId) focuses a tab; rename (tabId?, title) renames it (default: your own tab) and returns {title}; move_to_screen (tabId?, screen?, follow?) moves a tab from its current screen to a screen id (omit for the sessions screen), following it only if follow is true, leaving its other screens alone; replicate_to_screen (tabId?, screen?) also shows the tab on another screen while keeping the screens it is already on; remove_from_screen (tabId?, screen?) takes it off one screen and is refused when that is its last.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "open_claude",
+                "open_shell",
+                "open_file",
+                "focus",
+                "rename",
+                "move_to_screen",
+                "replicate_to_screen",
+                "remove_from_screen"
+              ],
+              "description": "What to do."
+            },
+            "tabId": {
+              "type": "string",
+              "description": "Target tab id."
+            },
+            "cwd": {
+              "type": "string",
+              "description": "Working directory of the new tab."
+            },
+            "prompt": {
+              "type": "string",
+              "description": "First prompt for the new claude."
+            },
+            "command": {
+              "type": "string",
+              "description": "Command the new shell runs."
+            },
+            "path": {
+              "type": "string",
+              "description": "File to open."
+            },
+            "title": {
+              "type": "string",
+              "description": "Tab title."
+            },
+            "screen": {
+              "type": "string",
+              "description": "Destination screen id."
+            },
+            "follow": {
+              "type": "boolean",
+              "description": "Switch to the destination screen too."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action"
+          ]
+        }
+      },
+      {
+        "name": "control_close_tab",
+        "description": "Close a tab (asks the user first). Takes {tabId}. Closing your own tab is refused.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "tabId": {
+              "type": "string",
+              "description": "Tab to close."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "tabId"
+          ]
+        },
+        "ask": true
+      },
+      {
+        "name": "control_layout",
+        "description": "Arrange the panes on a screen. get (screen?) returns {tree, focused, zoomed}; set (tree, screen?) replaces the layout tree; place (tabId, how?: replace|beside|below|auto) puts a tab in the layout; unplace (tabId) takes it out without closing; swap (dir) swaps the focused pane toward left|right|up|down; focus_toward (dir) moves focus; zoom (tabId?) toggles zoom; equalize evens out the splits; undo reverts the last layout change.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "get",
+                "set",
+                "place",
+                "unplace",
+                "swap",
+                "focus_toward",
+                "zoom",
+                "equalize",
+                "undo"
+              ],
+              "description": "What to do."
+            },
+            "tabId": {
+              "type": "string",
+              "description": "Target tab id."
+            },
+            "how": {
+              "type": "string",
+              "enum": [
+                "replace",
+                "beside",
+                "below",
+                "auto"
+              ],
+              "description": "How place puts the tab (default auto)."
+            },
+            "dir": {
+              "type": "string",
+              "enum": [
+                "left",
+                "right",
+                "up",
+                "down"
+              ],
+              "description": "Direction for swap and focus_toward."
+            },
+            "tree": {
+              "type": "object",
+              "description": "Layout tree in the format returned by get."
+            },
+            "screen": {
+              "type": "string",
+              "description": "Screen id (default: the current one)."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action"
+          ]
+        }
+      },
+      {
+        "name": "control_screens",
+        "description": "Manage screens. list returns [{id, title, current, scoped, tabs}]; enter (id?) switches to a screen (omit id for the sessions screen); create (name, title?) creates a screen and returns {id}; delete (id) removes one.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "list",
+                "enter",
+                "create",
+                "delete"
+              ],
+              "description": "What to do."
+            },
+            "id": {
+              "type": "string",
+              "description": "Screen id."
+            },
+            "name": {
+              "type": "string",
+              "description": "Name of the new screen."
+            },
+            "title": {
+              "type": "string",
+              "description": "Title of the new screen."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action"
+          ]
+        }
+      },
+      {
+        "name": "control_terminal",
+        "description": "Read from or type into a terminal tab (default: the focused one). read (scrollback?: extra lines above the screen) returns {text, cursor, rows, cols}; send_text (text, submit?) types text, pressing Enter if submit is true; send_keys (keys) sends a list of key names such as [\"ctrl+c\", \"enter\"].",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "read",
+                "send_text",
+                "send_keys"
+              ],
+              "description": "What to do."
+            },
+            "tabId": {
+              "type": "string",
+              "description": "Target tab id."
+            },
+            "text": {
+              "type": "string",
+              "description": "Text to type."
+            },
+            "keys": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Keys to send."
+            },
+            "submit": {
+              "type": "boolean",
+              "description": "Press Enter after the text."
+            },
+            "scrollback": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Lines of scrollback to include."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action"
+          ]
+        }
+      },
+      {
+        "name": "control_app",
+        "description": "Drive the app. actions lists the runnable actions [{id, label, key, source}]; run (id, args?) runs one; settings_get (key?, plugin?) reads an app setting (or a plugin's, which needs both plugin and key); sidebar (view) shows a sidebar view, a plugin id or \"sessions\".",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "actions",
+                "run",
+                "settings_get",
+                "sidebar"
+              ],
+              "description": "What to do."
+            },
+            "id": {
+              "type": "string",
+              "description": "Action id."
+            },
+            "args": {
+              "type": "object",
+              "description": "Arguments for the action."
+            },
+            "key": {
+              "type": "string",
+              "description": "Setting key."
+            },
+            "plugin": {
+              "type": "string",
+              "description": "Plugin id for plugin settings."
+            },
+            "view": {
+              "type": "string",
+              "description": "Sidebar view."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "action"
+          ]
+        }
+      },
+      {
+        "name": "control_set_setting",
+        "description": "Change an app setting (asks the user first), or a plugin's setting when plugin is given. Takes key and value.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "description": "Setting key."
+            },
+            "value": {
+              "description": "New value."
+            },
+            "plugin": {
+              "type": "string",
+              "description": "Plugin id; omit for app settings."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "value"
+          ]
+        },
+        "ask": true
+      }
+    ]
+  }
+}

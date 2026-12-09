@@ -1,0 +1,154 @@
+#!/usr/bin/python3 -I
+# O ajudante do bloqueio de sites do pomodoro. Roda como root (pelo sudo, com a
+# regra que o install.sh põe em /etc/sudoers.d) e só sabe duas coisas:
+#
+#   maestria-pomodoro-block block youtube.com instagram.com
+#   maestria-pomodoro-block unblock
+#   maestria-pomodoro-block version
+#
+# Bloqueia em dois lugares:
+#
+# - No /etc/hosts, só no trecho dele (entre as marcas BEGIN e END), com as
+#   variações www., m. e mobile., em IPv4 e IPv6: vale pra qualquer programa.
+# - Na regra URLBlocklist do Chrome, do Chromium e do Brave (os que estiverem
+#   instalados): pega os subdomínios e mostra "bloqueado" em vez de "sem
+#   internet". O Chrome não junta listas de arquivos diferentes, vale a do
+#   último em ordem alfabética; por isso o arquivo dele se chama zz-... e leva
+#   também as listas dos outros arquivos da pasta (o bloqueio do X, por exemplo).
+#
+# Só aceita domínio de verdade: nada que vire outra linha ou outra regra.
+import json
+import os
+import re
+import sys
+import tempfile
+
+# Sobe quando o ajudante muda: o plugin compara com o instalado e oferece atualizar.
+VERSION = 2
+HOSTS = '/etc/hosts'
+POLICY_NAME = 'zz-maestria-pomodoro.json'
+# (pasta do navegador, pasta das regras): só onde a pasta do navegador existe.
+BROWSERS = [
+    ('/etc/opt/chrome', '/etc/opt/chrome/policies/managed'),
+    ('/etc/chromium', '/etc/chromium/policies/managed'),
+    ('/etc/brave', '/etc/brave/policies/managed'),
+]
+BEGIN = '# >>> maestria pomodoro: sites bloqueados no foco'
+END = '# <<< maestria pomodoro'
+PREFIXES = ('', 'www.', 'm.', 'mobile.')
+MAX_DOMAINS = 500
+LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+DOMAIN = re.compile(rf'(?:{LABEL}\.)+[a-z]{{2,63}}')
+
+
+def valid(domain):
+    return isinstance(domain, str) and len(domain) <= 253 and DOMAIN.fullmatch(domain) is not None
+
+
+def strip(text):
+    out, inside = [], False
+    for line in text.splitlines(keepends=True):
+        mark = line.rstrip('\n')
+        if mark == BEGIN:
+            inside = True
+        elif inside and mark == END:
+            inside = False
+        elif not inside:
+            out.append(line)
+    rest = ''.join(out)
+    return rest if rest.endswith('\n') or not rest else rest + '\n'
+
+
+def rewrite(text, domains):
+    base = strip(text)
+    if not domains:
+        return base
+    hosts = []
+    for d in domains:
+        for p in PREFIXES:
+            h = d if d.startswith(p) and p else p + d
+            if h not in hosts:
+                hosts.append(h)
+    lines = [BEGIN] + [f'{ip} {h}' for h in hosts for ip in ('0.0.0.0', '::')] + [END]
+    return base + '\n'.join(lines) + '\n'
+
+
+def write(path, text, mode=None, owner=None):
+    """Grava [path] de uma vez (um arquivo novo no lugar do velho)."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.maestria-pomodoro-')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            f.write(text)
+        os.chmod(tmp, mode)
+        if owner and os.geteuid() == 0:
+            os.chown(tmp, *owner)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def policy_dirs(browsers=None):
+    return [managed for base, managed in (browsers or BROWSERS) if os.path.isdir(base)]
+
+
+def others_blocklist(managed):
+    """As URLBlocklist dos outros arquivos da pasta, na ordem dos arquivos."""
+    out = []
+    for name in sorted(os.listdir(managed)):
+        if name == POLICY_NAME or not name.endswith('.json'):
+            continue
+        try:
+            with open(os.path.join(managed, name)) as f:
+                items = json.load(f).get('URLBlocklist', [])
+        except (OSError, ValueError, AttributeError):
+            continue
+        for item in items if isinstance(items, list) else []:
+            if isinstance(item, str) and item not in out:
+                out.append(item)
+    return out
+
+
+def apply_policy(managed, domains):
+    ours = os.path.join(managed, POLICY_NAME)
+    if not domains:
+        if os.path.exists(ours):
+            os.unlink(ours)
+        return
+    os.makedirs(managed, mode=0o755, exist_ok=True)
+    items = others_blocklist(managed)
+    items += [d for d in domains if d not in items]
+    write(ours, json.dumps({'URLBlocklist': items}, indent=2) + '\n', 0o644, (0, 0))
+
+
+def main(argv):
+    if argv == ['version']:
+        print(VERSION)
+        return 0
+    if argv == ['unblock']:
+        domains = []
+    elif len(argv) >= 2 and argv[0] == 'block':
+        domains = argv[1:]
+        bad = [d for d in domains if not valid(d)]
+        if bad or len(domains) > MAX_DOMAINS:
+            print(f'domínio inválido: {bad[0] if bad else "lista grande demais"}', file=sys.stderr)
+            return 2
+    else:
+        print('uso: maestria-pomodoro-block block DOMÍNIO... | unblock', file=sys.stderr)
+        return 2
+    with open(HOSTS) as f:
+        current = f.read()
+    new = rewrite(current, domains)
+    if new != current:
+        st = os.stat(HOSTS)
+        write(HOSTS, new, st.st_mode & 0o7777, (st.st_uid, st.st_gid))
+    for managed in policy_dirs():
+        try:
+            apply_policy(managed, domains)
+        except OSError as e:
+            print(f'regra do navegador em {managed}: {e}', file=sys.stderr)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

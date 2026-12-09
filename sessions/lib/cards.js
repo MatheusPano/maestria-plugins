@@ -73,6 +73,7 @@ function stateOf(card, session, now = Date.now()) {
   if (flagOf(card, session, now)) return 'needs_you';
   if (card && card.state === 'done') return running(session) && !card.dismissed ? 'working' : 'done';
   if (card && card.state === 'working' && gone(session)) return 'done';
+  if (card && card.state === 'needs_you' && !card.action && running(session) && !PROMPT.has(session.status)) return 'working';
   if (card && card.state) return card.state;
   return running(session) ? 'working' : 'done';
 }

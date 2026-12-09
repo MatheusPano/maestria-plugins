@@ -1,3 +1,7 @@
 node_modules/
 .DS_Store
 dist/
+target/
+*/bin/linux-*/
+*/bin/darwin-*/
+*/bin/windows-*/

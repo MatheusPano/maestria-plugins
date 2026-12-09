@@ -7,6 +7,12 @@ on:
       - '*/maestria-plugin.json'
       - 'external.json'
       - 'scripts/release.mjs'
+      - 'scripts/build-rust.sh'
+      - '*/src/**'
+      - '*/Cargo.toml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'sdk/**'
   schedule:
     # os plugins de fora mudam sem passar por aqui: o catálogo os relê todo dia
     - cron: '0 9 * * *'
@@ -20,12 +26,48 @@ permissions:
   contents: write
 
 jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - plat: linux-x64
+            os: ubuntu-latest
+          - plat: linux-arm64
+            os: ubuntu-24.04-arm
+          - plat: darwin-x64
+            os: macos-latest
+          - plat: darwin-arm64
+            os: macos-latest
+          - plat: windows-x64
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: ./scripts/build-rust.sh ${{ matrix.plat }}
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.plat }}
+          path: '*/bin/${{ matrix.plat }}'
+          if-no-files-found: error
+
   release:
+    needs: rust
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bin-*
+          path: artifacts
+      - run: |
+          if compgen -G 'artifacts/bin-*' >/dev/null; then cp -R artifacts/bin-*/. .; fi
+          chmod +x */bin/*/* 2>/dev/null || true
       - uses: actions/setup-node@v4
         with:
           node-version: 22
