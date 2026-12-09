@@ -1,0 +1,322 @@
+'use strict';
+// Keeps a live draft per conversation from hooks and the tab list, and turns it into a report line when the conversation ends.
+
+const { bare, colorOf } = require('./links');
+const { taskOf } = require('./cards');
+const reports = require('./reports');
+
+const SAVE_EVERY = 60 * 1000;
+const FACTS_EVERY = 60 * 1000;
+/** A conversation this process never saw alive must stay missing this long: right after a start the tab list can still be filling. */
+const UNSEEN_MISSING = 60 * 1000;
+const CLOSED = new Set(['done', 'closed', 'stopped']);
+
+function identity(links, tabId) {
+  const key = tabId ? links.byTab(tabId) : null;
+  const node = key && links.nodes[key];
+  if (!node) return { key: null, root: null, manager: '', mark: '', color: null, isManager: false, inTree: false };
+  const root = links.rootOf(key);
+  const top = links.nodes[root];
+  return { key, root, manager: top ? bare(top.name) : '', mark: colorOf(node.color).mark, color: node.color, isManager: Boolean(node.manager), inTree: Boolean(node.parent || node.manager) };
+}
+
+const startOf = (s, now) => {
+  const at = Date.parse(s && s.startedAt);
+  return Number.isFinite(at) && at < now ? at : now;
+};
+
+class Reporter {
+  /**
+   * [store] a ReportStore; [links]() the tree; [readReply](sessionId, cwd); [tokens](sessionId, cwd) async total;
+   * [facts] from lib/facts; [btime]() the machine's boot time in ms; [changed]() asks for a repaint.
+   */
+  constructor({ store, links, readReply = () => null, tokens = async () => 0, facts = null, btime = () => null, now = Date.now, changed = () => {}, log = () => {} }) {
+    Object.assign(this, { store, links, readReply, tokens, facts, btime, now, changed, log });
+    this.drafts = store.loadLive();
+    this.seen = new Set();
+    this.missing = new Map();
+    this.dying = new Set();
+    this.endedTabs = new Set();
+    this.ended = new Set();
+    this.factsAt = new Map();
+    this.savedAt = 0;
+    this.dirty = false;
+  }
+
+  save() {
+    try {
+      this.store.saveLive(this.drafts);
+      this.savedAt = this.now();
+      this.dirty = false;
+    } catch (e) {
+      this.log('reports: live.json not saved:', e.message);
+    }
+  }
+
+  /** On start: every conversation that was alive when the machine booted died in that reboot. */
+  sweepReboot() {
+    const boot = this.btime();
+    if (!boot) return [];
+    const out = [];
+    for (const d of Object.values(this.drafts)) {
+      if (d.hibernated || !(boot > (d.lastEventAt || 0))) continue;
+      out.push(this.finish(d, { ...reports.deathOf(d, boot), end: boot }));
+    }
+    return out;
+  }
+
+  /** Moves the history of links.json into the day files once; links.history is empty afterwards. */
+  migrate() {
+    const links = this.links();
+    if (!links.history || !links.history.length) return false;
+    const lines = links.history.map((h) => {
+      const top = h.root && links.nodes[h.root];
+      const draft = {
+        sessionId: h.sessionId || null,
+        tabId: h.tabId || null,
+        name: h.name || '',
+        cwd: h.cwd || '',
+        branch: h.branch || '',
+        lastReply: h.reply || '',
+        prs: (h.prs || []).map((p) => ({ url: p.url, label: p.label, state: null })),
+        task: h.task ? { number: h.task, state: null } : null,
+        key: h.key || null,
+        root: h.root || null,
+        manager: top ? bare(top.name) : '',
+        mark: h.color ? colorOf(h.color).mark : '',
+        color: h.color || null,
+        isManager: Boolean(h.manager),
+        inTree: Boolean(h.key),
+        start: null,
+      };
+      const line = reports.lineOf(draft, { end: h.at || this.now(), outcome: h.state === 'done' ? 'done' : 'legacy', by: h.by || '' });
+      const note = [h.why, h.headline].filter(Boolean).join('. ');
+      return { ...line, id: `legacy.${h.id || line.id}`, ...(note ? { note } : {}) };
+    });
+    this.store.addAll(lines);
+    links.history = [];
+    return true;
+  }
+
+  sync(d, s) {
+    const id = identity(this.links(), s.id);
+    const name = bare(s.title) || d.name;
+    const branch = s.branch || d.branch || '';
+    const task = taskOf({ title: name, branch });
+    const next = { tabId: s.id, name, cwd: s.cwd || d.cwd || '', branch, ...id };
+    let changed = Object.keys(next).some((k) => d[k] !== next[k]);
+    Object.assign(d, next);
+    if (task && (!d.task || d.task.number !== task)) {
+      d.task = { number: task, state: null };
+      changed = true;
+    }
+    return changed;
+  }
+
+  takeReply(d, reply) {
+    if (!reply) return false;
+    const prs = d.prs.length;
+    reports.addPrs(d, reply.links);
+    if (!reply.text || (reply.at && reply.at <= (d.replyAt || 0))) return d.prs.length !== prs;
+    d.lastReply = reports.cut(reply.text, reports.TEXT_CHARS);
+    d.replyAt = reply.at || this.now();
+    return true;
+  }
+
+  /** A new draft; [resumed] says it comes from activity, so an earlier line of the same conversation gets "retomada". */
+  open(s, sessionId, { resumed, start = this.now() }) {
+    const d = reports.draftOf({ sessionId }, start);
+    d.lastEventAt = this.now();
+    if (s) this.sync(d, s);
+    this.drafts[sessionId] = d;
+    if (resumed) this.markResumed(sessionId);
+    return d;
+  }
+
+  markResumed(sessionId, at = this.now()) {
+    const last = this.store.last(sessionId);
+    if (!last || last.line.outcome === 'legacy' || (last.line.resumedAt || []).some((t) => t >= last.line.end)) return false;
+    return this.store.update(last.day, last.line.id, (l) => {
+      l.resumedAt = [...(l.resumedAt || []), at];
+    });
+  }
+
+  /** A hook of the tab [session] (null if the list does not have it yet). */
+  hook(name, payload, session) {
+    const p = payload || {};
+    const sessionId = p.session_id || (session && session.sessionId);
+    if (!sessionId) return;
+    let d = this.drafts[sessionId];
+    if (!d && name === 'SessionEnd') return;
+    const created = !d;
+    if (!d) d = this.open(session, sessionId, { resumed: true });
+    else if (session) this.sync(d, session);
+    if (!d.cwd && p.cwd) d.cwd = p.cwd;
+    d.hibernated = false;
+    let persist = reports.applyHook(d, name, p, this.now()) || created;
+    if (name === 'Stop' || name === 'StopFailure') {
+      persist = this.takeReply(d, this.readReply(sessionId, d.cwd)) || persist;
+      if (p.last_assistant_message) persist = this.takeReply(d, { text: p.last_assistant_message, at: this.now() }) || persist;
+      this.refreshFacts(d);
+    }
+    if (persist || this.now() - this.savedAt > SAVE_EVERY) this.save();
+  }
+
+  /**
+   * Compares the drafts with the tab list. A conversation missing from two reads in a row, or whose process exited
+   * outside a hibernation, ended: closed by someone when it was a tab closed or a /clear, a death otherwise.
+   */
+  observe(sessions) {
+    const ended = [];
+    const now = this.now();
+    const bySid = new Map(sessions.filter((s) => s.kind === 'claude' && s.sessionId).map((s) => [s.sessionId, s]));
+    for (const [sessionId, s] of bySid) {
+      const alive = !s.hibernated && !s.exited;
+      let d = this.drafts[sessionId];
+      if (!d) {
+        if (this.ended.has(sessionId) || (s.exited && !s.hibernated)) continue;
+        if (!alive && this.store.last(sessionId)) continue;
+        d = this.open(s, sessionId, { resumed: alive, start: startOf(s, now) });
+        this.dirty = true;
+      } else if (this.sync(d, s)) this.dirty = true;
+      this.missing.delete(sessionId);
+      this.seen.add(sessionId);
+      if (Boolean(d.hibernated) !== Boolean(s.hibernated)) {
+        d.hibernated = Boolean(s.hibernated);
+        this.dirty = true;
+      }
+      if (alive) d.seenAt = now;
+      if (this.takeReply(d, s.reply)) this.dirty = true;
+      if (s.exited && !s.hibernated) {
+        if (this.dying.has(sessionId)) ended.push(this.endOf(d, now, false));
+        else this.dying.add(sessionId);
+      } else this.dying.delete(sessionId);
+    }
+    for (const d of Object.values(this.drafts)) {
+      if (bySid.has(d.sessionId)) continue;
+      const first = this.missing.get(d.sessionId);
+      if (first === undefined) this.missing.set(d.sessionId, now);
+      else if (this.seen.has(d.sessionId) || now - first >= UNSEEN_MISSING) ended.push(this.endOf(d, now, true));
+    }
+    if (this.dirty || now - this.savedAt > SAVE_EVERY) this.save();
+    return ended.filter(Boolean);
+  }
+
+  /** The end of a conversation whose tab left the list ([vanished]) or whose process exited; a tab this run listed and then lost was closed. */
+  endOf(d, now, vanished) {
+    this.missing.delete(d.sessionId);
+    this.dying.delete(d.sessionId);
+    const byUser = reports.CLEAN_END.has(d.endReason) || (vanished && this.seen.has(d.sessionId));
+    if (byUser) return { line: this.finish(d, { outcome: reports.closedOutcome(d), end: now, by: 'você, na aba' }), closed: true, key: d.key };
+    return { line: this.finish(d, { ...reports.deathOf(d, this.btime()), end: Math.max(d.seenAt || 0, d.lastEventAt || 0) || now }), closed: false, key: d.key };
+  }
+
+  /** Closes the conversation of [session] on purpose (panel, manager, cleanup); [undo] puts it back if the tab did not close. */
+  close(session, by) {
+    const links = this.links();
+    const key = session.id ? links.byTab(session.id) : null;
+    const node = key ? links.nodes[key] : null;
+    const sessionId = session.sessionId || (node && node.sessionId) || null;
+    const was = sessionId && this.drafts[sessionId] ? JSON.parse(JSON.stringify(this.drafts[sessionId])) : null;
+    const d = (sessionId && this.drafts[sessionId]) || reports.draftOf({ sessionId }, startOf(session, this.now()));
+    this.sync(d, { ...session, title: session.title || (node && node.name), cwd: session.cwd || (node && node.cwd) });
+    this.takeReply(d, session.reply);
+    const card = node && node.card;
+    if (card) {
+      reports.addPrs(d, (card.proof && card.proof.prs) || []);
+      const note = [card.doneBecause, card.headline].filter(Boolean).join('. ');
+      if (note) d.note = note;
+    }
+    const line = this.finish(d, { outcome: reports.closedOutcome(d), end: this.now(), by });
+    return { line, was };
+  }
+
+  undo({ line, was }) {
+    this.store.remove(line);
+    if (line.sessionId) this.ended.delete(line.sessionId);
+    if (line.tabId) this.endedTabs.delete(line.tabId);
+    if (was && was.sessionId) {
+      this.drafts[was.sessionId] = was;
+      this.save();
+    }
+  }
+
+  finish(d, { outcome, midTurn = false, rebootAt = null, end, by = '' }) {
+    const line = reports.lineOf(d, { end, outcome, midTurn, rebootAt, by });
+    this.store.add(line);
+    if (d.sessionId) this.ended.add(d.sessionId);
+    if (d.tabId) this.endedTabs.add(d.tabId);
+    if (d.sessionId && this.drafts[d.sessionId] === d) {
+      delete this.drafts[d.sessionId];
+      this.save();
+    }
+    this.enrich(line).catch((e) => this.log('reports: facts of', line.id, e.message));
+    return line;
+  }
+
+  /** Commits, PR states, task state and tokens of [x] (a draft or a line); what fails stays as it was. */
+  async gather(x) {
+    const out = {};
+    const task = x.task && typeof x.task === 'object' ? x.task.number : x.task;
+    if (this.facts) {
+      const [commits, prStates, taskState] = await Promise.all([
+        this.facts.commits(x.cwd, x.branch, x.start).catch(() => null),
+        Promise.all((x.prs || []).map((p) => this.facts.pr(p.url))),
+        task ? this.facts.task(task) : null,
+      ]);
+      if (commits) out.commits = commits;
+      out.prs = (x.prs || []).map((p, i) => ({ ...p, state: prStates[i] || p.state || null }));
+      if (taskState) out.taskState = taskState;
+    }
+    if (x.sessionId) {
+      const tokens = await this.tokens(x.sessionId, x.cwd).catch(() => 0);
+      if (tokens) out.tokens = tokens;
+    }
+    return out;
+  }
+
+  /** Brings the facts of the live draft up to date, at most once a minute per conversation. */
+  refreshFacts(d) {
+    if (this.now() - (this.factsAt.get(d.sessionId) || 0) < FACTS_EVERY) return;
+    this.factsAt.set(d.sessionId, this.now());
+    this.gather(d)
+      .then((f) => {
+        const live = this.drafts[d.sessionId];
+        if (!live) return;
+        if (f.commits) live.commits = f.commits;
+        if (f.prs) live.prs = f.prs;
+        if (f.taskState && live.task) live.task = { ...live.task, state: f.taskState };
+        if (f.tokens) live.tokens = f.tokens;
+        this.save();
+      })
+      .catch((e) => this.log('reports: facts of', d.sessionId, e.message));
+  }
+
+  /** The facts at the end, written into the line; a closed conversation's outcome follows them. */
+  async enrich(line) {
+    const f = await this.gather({ ...line, task: line.task });
+    const day = reports.dayOf(line.end);
+    const updated = this.store.update(day, line.id, (l) => {
+      if (f.commits) l.commits = f.commits;
+      if (f.prs) l.prs = f.prs;
+      if (f.taskState) l.taskState = f.taskState;
+      if (f.tokens) l.tokens = f.tokens;
+      if (CLOSED.has(l.outcome)) l.outcome = reports.closedOutcome({ prs: l.prs, task: l.task ? { state: l.taskState } : null });
+    });
+    if (updated) this.changed();
+  }
+
+  /** True when a report line closed the tab [tabId] today or yesterday (this run or an earlier one). */
+  endedTab(tabId) {
+    if (!tabId) return false;
+    if (this.endedTabs.has(tabId)) return true;
+    const today = reports.dayOf(this.now());
+    return [today, reports.shiftDay(today, -1)].some((day) => this.store.readDay(day).some((l) => l.tabId === tabId));
+  }
+
+  todayCount() {
+    return this.store.readDay(reports.dayOf(this.now())).length;
+  }
+}
+
+module.exports = { Reporter, identity };

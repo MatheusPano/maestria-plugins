@@ -2,6 +2,7 @@
 // Token usage of a conversation, read incrementally from the usage fields of its transcript.
 
 const fs = require('fs');
+const { StringDecoder } = require('string_decoder');
 
 const HOUR = 60 * 60 * 1000;
 const KEEP = 2 * HOUR;
@@ -73,6 +74,48 @@ function reader(fileOf, now = Date.now) {
   };
 }
 
+/** [fileOf](sessionId, cwd) finds the transcript. Reads it asynchronously from where it stopped and keeps the total the conversation processed. */
+const MAX_FILES = 100;
+
+function totals(fileOf, chunk = 4 * 1024 * 1024) {
+  const cache = new Map();
+  const queue = new Map();
+  return (sessionId, cwd) => {
+    const file = fileOf(sessionId, cwd);
+    if (!file) return Promise.resolve(0);
+    const run = (queue.get(file) || Promise.resolve()).catch(() => {}).then(() => readFrom(file));
+    queue.set(file, run);
+    return run;
+  };
+  async function readFrom(file) {
+    let c = cache.get(file);
+    const fh = await fs.promises.open(file, 'r');
+    try {
+      const { size } = await fh.stat();
+      if (!c || size < c.offset) {
+        c = { offset: 0, rest: '', decoder: new StringDecoder('utf8'), entries: new Map() };
+        if (cache.size >= MAX_FILES) cache.delete(cache.keys().next().value);
+        cache.set(file, c);
+      }
+      while (c.offset < size) {
+        const buf = Buffer.alloc(Math.min(chunk, size - c.offset));
+        const { bytesRead } = await fh.read(buf, 0, buf.length, c.offset);
+        if (!bytesRead) break;
+        c.offset += bytesRead;
+        const text = c.rest + c.decoder.write(buf.subarray(0, bytesRead));
+        const end = text.lastIndexOf('\n') + 1;
+        fold(c.entries, text.slice(0, end));
+        c.rest = text.slice(end);
+      }
+    } finally {
+      await fh.close();
+    }
+    let sum = 0;
+    for (const e of c.entries.values()) sum += e.tokens;
+    return sum;
+  }
+}
+
 /** 1.2M, 340k, 900. */
 function compact(n) {
   const v = Math.round(Number(n) || 0);
@@ -81,4 +124,4 @@ function compact(n) {
   return String(v);
 }
 
-module.exports = { reader, compact, processed, contextOf, HOUR };
+module.exports = { reader, totals, compact, processed, contextOf, HOUR };
