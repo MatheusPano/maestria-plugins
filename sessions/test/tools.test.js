@@ -138,7 +138,7 @@ test('erro da Maestria vira resultado de erro e vai pro log', async () => {
   assert.equal(logged.length, 1);
 });
 
-test('sessions_list defaults to the live claude sessions under the caller, with few fields', async () => {
+test('sessions_list defaults to the live claude sessions under the caller, with the state from facts and no card', async () => {
   const sessions = [
     { id: 'me', kind: 'claude', title: 'A', cwd: '/r', branch: 'main', status: 'idle', statusLabel: 'Parado', sessionId: 's1' },
     { id: 'tab2', kind: 'shell', title: 'B', cwd: '/r', exited: true },
@@ -148,14 +148,49 @@ test('sessions_list defaults to the live claude sessions under the caller, with 
     { id: 'sleepy', kind: 'claude', title: 'F', cwd: '/s', status: 'idle', hibernated: true },
   ];
   const ctx = makeCtx({ sessions });
+  ctx.withFacts = (list) => list.map((x) => (x.id === 'tab9' ? { ...x, facts: { prs: [], lastEventAt: Date.parse('2026-12-09T10:00:00Z') } } : x));
   await tools.handle('sessions_open', { cwd: '/srv/app', name: 'D' }, ctx);
   ctx.links.add({ tabId: 'sleepy', parent: ctx.links.byTab('me'), name: 'F' });
   const res = body(await tools.handle('sessions_list', {}, ctx));
-  assert.deepEqual(res.sessions, [{ tabId: 'tab9', title: 'D', status: 'waitingAnswer', needsYou: true, lastMessage: 'pergunta?' }]);
+  assert.deepEqual(res.sessions, [{ tabId: 'tab9', title: 'D', state: 'yours', reason: { code: 'prompt', text: 'pergunta na aba' }, since: '2026-12-09T10:00:00.000Z', asked: 'faz' }]);
   assert.equal(res.hibernated, 1);
+  assert.deepEqual(Object.keys(res).sort(), ['hibernated', 'note', 'sessions']);
 });
 
-test('sessions_list with all: true returns every open tab with the full summary', async () => {
+test('sessions_list carries the reason, last prompt and reply, PRs with their own mark, task, branch and an open question to the manager', async () => {
+  const pr = (n, state, extra = {}) => ({ url: `https://github.com/o/r/pull/${n}`, label: `#${n}`, state, ci: 'ok', ...extra });
+  const sessions = [
+    { id: 'me', kind: 'claude', title: 'g' },
+    { id: 'w', kind: 'claude', title: '▲ [S] TASK#7 w', status: 'idle', sessionId: 'sw', branch: 'feature/TASK#7' },
+    { id: 'r', kind: 'claude', title: 'r', status: 'tool', sessionId: 'sr', branch: 'main' },
+  ];
+  const ctx = makeCtx({ sessions, replyOf: (x) => (x.id === 'w' ? { text: `Abri o PR.\n\n${'x'.repeat(400)}`, at: Date.parse('2026-12-09T11:00:00Z') } : null) });
+  const facts = {
+    sw: { lastPrompt: 'faz o export', prs: [pr(1, 'OPEN', { head: 'feature/TASK#7' }), pr(2, 'MERGED'), pr(3, 'OPEN', { own: true })], task: { number: 'TASK#7', state: 'STARTED' }, lastEventAt: 1 },
+    sr: { lastPrompt: 'roda a suíte', busy: true, prs: [], promptAt: Date.parse('2026-12-09T11:30:00Z'), lastEventAt: Date.now() },
+  };
+  ctx.withFacts = (list) => list.map((x) => (facts[x.sessionId] ? { ...x, facts: facts[x.sessionId] } : x));
+  const g = ctx.links.add({ tabId: 'me', name: 'g', manager: true });
+  const w = ctx.links.add({ tabId: 'w', parent: g, name: 'w' });
+  ctx.links.add({ tabId: 'r', parent: g, name: 'r' });
+  ctx.links.nodes[w].asking = { at: 1, text: 'A ou B?' };
+  const list = body(await tools.handle('sessions_list', {}, ctx)).sessions;
+  const [ws, rs] = list;
+  assert.deepEqual(Object.keys(ws), ['tabId', 'title', 'state', 'reason', 'since', 'asked', 'replied', 'prs', 'task', 'asksManager', 'branch']);
+  assert.deepEqual([ws.title, ws.state, ws.reason, ws.since, ws.asked], ['TASK#7 w', 'yours', { code: 'pr', text: 'revisar/mergear PR #3' }, '2026-12-09T11:00:00.000Z', 'faz o export']);
+  assert.equal(ws.replied.length, 301, 'the reply is clipped');
+  assert.match(ws.replied, /^Abri o PR\. x+…$/);
+  assert.deepEqual(ws.prs, [
+    { url: 'https://github.com/o/r/pull/1', state: 'OPEN', ci: 'ok', own: true },
+    { url: 'https://github.com/o/r/pull/2', state: 'MERGED', ci: 'ok' },
+    { url: 'https://github.com/o/r/pull/3', state: 'OPEN', ci: 'ok', own: true },
+  ]);
+  assert.deepEqual([ws.task, ws.asksManager, ws.branch], [{ number: 'TASK#7', state: 'STARTED' }, 'A ou B?', 'feature/TASK#7']);
+  assert.deepEqual(rs, { tabId: 'r', title: 'r', state: 'running', since: '2026-12-09T11:30:00.000Z', asked: 'roda a suíte' }, 'no trunk branch, no reason while it runs');
+  for (const k of ['card', 'cardState', 'cardAuto', 'cardShows', 'answers', 'events', 'status', 'lastMessage']) assert.equal(k in ws, false, k);
+});
+
+test('sessions_list with all: true returns every open tab with the full summary and the state from facts', async () => {
   const sessions = [
     { id: 'me', kind: 'claude', title: 'A', cwd: '/r', branch: 'main', status: 'idle', statusLabel: 'Parado', sessionId: 's1' },
     { id: 'tab2', kind: 'shell', title: 'B', cwd: '/r', exited: true },
@@ -163,12 +198,14 @@ test('sessions_list with all: true returns every open tab with the full summary'
     { id: 'tab9', kind: 'claude', title: 'D', cwd: '/s', status: 'waitingAnswer', needsYou: true, activity: { lastPrompt: 'faz', lastMessage: 'pergunta?' } },
   ];
   const ctx = makeCtx({ sessions });
+  ctx.withFacts = (list) => list.map((x) => (x.id === 'tab9' ? { ...x, facts: { prs: [], lastEventAt: Date.parse('2026-12-09T10:00:00Z') } } : x));
   await tools.handle('sessions_open', { cwd: '/srv/app', name: 'D' }, ctx);
   const all = body(await tools.handle('sessions_list', { all: true }, ctx)).sessions;
   assert.deepEqual(all.map((s) => s.tabId), ['me', 'tab9']);
   assert.deepEqual(all[1], {
     tabId: 'tab9', kind: 'claude', title: 'D', cwd: '/s', branch: null, status: 'waitingAnswer', statusLabel: null,
     needsYou: true, hibernated: false, backgroundAgents: 0, backgroundCommands: false, color: 'red', parentTabId: 'me', manager: false, lastPrompt: 'faz', lastMessage: 'pergunta?',
+    state: 'yours', reason: { code: 'prompt', text: 'pergunta na aba' }, since: '2026-12-09T10:00:00.000Z', asked: 'faz',
   });
   assert.equal(all[0].manager, true);
   const mine = body(await tools.handle('sessions_list', { all: true, mine: true }, ctx)).sessions;
@@ -208,117 +245,6 @@ test('sessions_rename mantém a cor de uma sessão ligada', async () => {
 test('ferramenta desconhecida', async () => {
   const res = await tools.handle('sessions_nada', {}, makeCtx());
   assert.equal(res.isError, true);
-});
-
-test('sessions_card guarda o cartão, liga a sessão ao gerente e abre o painel', async () => {
-  const sessions = [{ id: 'me', kind: 'claude', title: 'g' }, { id: 'w', kind: 'claude', title: 'TASK#5 worker' }];
-  const shown = [];
-  const ctx = makeCtx({ sessions, showPanel: async (k) => shown.push(k) });
-  const res = await tools.handle('sessions_card', { tabId: 'w', state: 'needs_you', bullets: ['a', ' ', 'b'], action: { kind: 'question', text: 'posso?' } }, ctx);
-  assert.equal(res.isError, undefined);
-  const me = ctx.links.byTab('me');
-  const w = ctx.links.nodes[ctx.links.byTab('w')];
-  assert.equal(w.parent, me);
-  assert.deepEqual({ ...w.card, at: 0, since: 0 }, {
-    state: 'needs_you', headline: null, bullets: ['a', 'b'], action: { kind: 'question', text: 'posso?', where: null, tabId: null, options: [] },
-    proof: null, at: 0, since: 0, doneAt: null, doneBecause: null, busy: false, onPrompt: false, keepOpen: false,
-  });
-  assert.deepEqual(shown, [me]);
-  assert.ok(ctx.calls.some((c) => c.method === 'session.rename' && c.params.tabId === 'w' && c.params.title === '● [S] TASK#5 worker'));
-});
-
-test('sessions_card recusa estado, bullets e action inválidos', async () => {
-  const sessions = [{ id: 'me', kind: 'claude' }, { id: 'w', kind: 'claude' }];
-  for (const args of [
-    { tabId: 'w', state: 'feito' },
-    { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', bullets: ['1', '2', '3', '4'] },
-    { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', action: { kind: 'x', text: 'a' } },
-    { tabId: 'nada', state: 'done', doneBecause: 'PR mergeado' },
-    { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', action: { kind: 'command', text: 'ls', tabId: 'nada' } },
-    { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', action: { kind: 'command', text: 'ls', options: [{ label: 'a' }] } },
-    { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', action: { kind: 'question', text: 'q', options: [{ label: ' ' }] } },
-    { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', action: { kind: 'question', text: 'q', options: [{ label: 'a', audio: '/nada.mp3' }] } },
-    { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', proof: { images: ['relativo.png'] } },
-    { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', proof: { prs: [{ url: 'ftp://x' }] } },
-    { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', proof: { prs: [{ url: 'https://x', ci: 'verde' }] } },
-  ]) {
-    const ctx = makeCtx({ sessions });
-    assert.equal((await tools.handle('sessions_card', args, ctx)).isError, true, JSON.stringify(args));
-  }
-});
-
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-'));
-const worker = [{ id: 'me', kind: 'claude', title: 'g' }, { id: 'w', kind: 'claude', title: 'w' }];
-
-test('sessions_card guarda headline, opções com áudio e aprovação', async () => {
-  const dir = tmp();
-  const clip = path.join(dir, 'f_04 viva.mp3');
-  fs.writeFileSync(clip, 'x');
-  const ctx = makeCtx({ sessions: worker });
-  const action = { kind: 'question', text: 'qual voz?', options: [{ label: 'f_01' }, { label: 'f_04', recommended: true, audio: clip }] };
-  await tools.handle('sessions_card', { tabId: 'w', state: 'needs_you', headline: ' Escolha a voz. ', action }, ctx);
-  const c = ctx.links.nodes[ctx.links.byTab('w')].card;
-  assert.equal(c.headline, 'Escolha a voz.');
-  assert.deepEqual(c.action.options, [
-    { key: 'A', label: 'f_01', recommended: false, audio: null },
-    { key: 'B', label: 'f_04', recommended: true, audio: clip },
-  ]);
-  const res = await tools.handle('sessions_card', { tabId: 'w', state: 'needs_you', action: { kind: 'approve', text: 'aprova as telas?' } }, ctx);
-  assert.equal(res.isError, undefined);
-  assert.equal(ctx.links.nodes[ctx.links.byTab('w')].card.action.kind, 'approve');
-});
-
-test('sessions_card copia as imagens da prova pra pasta de dados e normaliza PRs, áudio e log', async () => {
-  const src = tmp();
-  const dataDir = tmp();
-  const shot = path.join(src, 'Tela.PNG');
-  fs.writeFileSync(shot, 'png');
-  const ctx = makeCtx({ sessions: worker, dataDir });
-  const proof = { images: [shot], prs: ['https://github.com/cefis/atrium-backend/pull/97', { url: 'https://x/y', label: 'docs', ci: 'ok' }], log: '  11 passed  ' };
-  await tools.handle('sessions_card', { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', proof }, ctx);
-  const p = ctx.links.nodes[ctx.links.byTab('w')].card.proof;
-  assert.match(p.images[0].rel, /^proof\/[0-9a-f]{16}\.png$/);
-  assert.equal(p.images[0].path, shot);
-  assert.equal(fs.readFileSync(path.join(dataDir, p.images[0].rel), 'utf8'), 'png');
-  assert.deepEqual(p.prs, [{ url: 'https://github.com/cefis/atrium-backend/pull/97', label: 'atrium-backend #97', ci: 'none' }, { url: 'https://x/y', label: 'docs', ci: 'ok' }]);
-  assert.equal(p.log, '11 passed');
-  assert.equal((await tools.handle('sessions_card', { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', proof: { images: [shot] } }, makeCtx({ sessions: worker }))).isError, true);
-});
-
-test('sessions_card marca desde quando o estado vale e quando ficou pronto', async () => {
-  const ctx = makeCtx({ sessions: worker });
-  const card = () => ctx.links.nodes[ctx.links.byTab('w')].card;
-  await tools.handle('sessions_card', { tabId: 'w', state: 'working' }, ctx);
-  const since = card().since;
-  card().since = since - 5000;
-  await tools.handle('sessions_card', { tabId: 'w', state: 'working', bullets: ['x'] }, ctx);
-  assert.equal(card().since, since - 5000);
-  assert.equal(card().doneAt, null);
-  await tools.handle('sessions_card', { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', doneBecause: 'PR mergeado' }, ctx);
-  const doneAt = card().doneAt;
-  assert.ok(doneAt >= since);
-  card().doneAt = 7;
-  await tools.handle('sessions_card', { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', bullets: ['y'] }, ctx);
-  assert.equal(card().doneAt, 7);
-});
-
-test('as respostas dadas nos cartões chegam uma vez ao gerente, no sessions_list e no sessions_card', async () => {
-  const ctx = makeCtx({ sessions: worker });
-  await tools.handle('sessions_card', { tabId: 'w', state: 'needs_you' }, ctx);
-  const me = ctx.links.nodes[ctx.links.byTab('me')];
-  me.inbox = [{ tabId: 'w', title: 'w', text: 'A', at: 1, via: 'terminal' }];
-  assert.deepEqual(body(await tools.handle('sessions_list', {}, ctx)).answers, [{ tabId: 'w', title: 'w', text: 'A' }]);
-  assert.equal(body(await tools.handle('sessions_list', {}, ctx)).answers, undefined);
-  me.inbox = [{ tabId: 'w', title: 'w', text: 'B', at: 2, via: 'manager' }];
-  assert.deepEqual(body(await tools.handle('sessions_card', { tabId: 'w', state: 'working' }, ctx)).answers, [{ tabId: 'w', title: 'w', text: 'B', via: 'manager' }]);
-});
-
-test('sessions_card com prova inválida não transforma quem chama em gerente', async () => {
-  const ctx = makeCtx({ sessions: [{ id: 'me', kind: 'claude', title: 'solta' }, { id: 'w', kind: 'claude', title: 'w' }] });
-  const res = await tools.handle('sessions_card', { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', proof: { prs: ['ftp://x'] } }, ctx);
-  assert.equal(res.isError, true);
-  assert.deepEqual(ctx.links.nodes, {});
-  assert.equal(ctx.calls.some((c) => c.method === 'session.rename'), false);
 });
 
 test('sessions_close fecha só uma sessão da sua árvore que terminou o turno', async () => {
@@ -365,90 +291,8 @@ test('a failed sessions_close leaves no report line', async () => {
   assert.deepEqual(ctx.report.lines(), []);
 });
 
-test('sessions_card recusa a própria aba e uma aba da árvore de outro gerente, sem mexer na árvore', async () => {
-  const sessions = [{ id: 'me', kind: 'claude', title: 'g' }, { id: 'o', kind: 'claude', title: 'outro' }, { id: 'x', kind: 'claude', title: 'x' }];
-  const ctx = makeCtx({ sessions });
-  const other = ctx.links.add({ tabId: 'o', name: 'outro', manager: true });
-  const x = ctx.links.add({ tabId: 'x', parent: other, name: 'x' });
-  const before = JSON.stringify(ctx.links.nodes);
-  for (const tabId of ['me', 'o', 'x']) assert.equal((await tools.handle('sessions_card', { tabId, state: 'working' }, ctx)).isError, true, tabId);
-  assert.equal(JSON.stringify(ctx.links.nodes), before);
-  assert.equal(ctx.links.nodes[x].card, undefined);
-});
-
-test('done exige doneBecause e é recusado com a sessão rodando, PR aberto ou commit sem push; pasta suja só avisa', async () => {
-  const run = (status, outs = {}) => {
-    const sessions = [{ id: 'me', kind: 'claude', title: 'g' }, { id: 'w', kind: 'claude', title: 'w', status, cwd: '/repo' }];
-    const ctx = makeCtx({ sessions, prsOf: () => ['https://github.com/o/r/pull/9#issuecomment-1'], exec: async (cmd, args) => {
-      const k = `${cmd} ${args.filter((a) => a !== '-C' && a !== '/repo').join(' ')}`;
-      return outs[k] || { code: 1, stdout: '' };
-    } });
-    return tools.handle('sessions_card', { tabId: 'w', state: 'done', doneBecause: 'PR mergeado' }, ctx).then((r) => ({ r, ctx }));
-  };
-  const text = (r) => r.content[0].text;
-  const noBecause = await tools.handle('sessions_card', { tabId: 'w', state: 'done' }, makeCtx({ sessions: worker }));
-  assert.match(text(noBecause), /doneBecause/);
-  assert.match(text((await run('tool')).r), /ainda está trabalhando/);
-  assert.match(text((await run('waitingAnswer')).r), /esperando o usuário/);
-  const open = { 'gh pr view https://github.com/o/r/pull/9 --json state -q .state': { code: 0, stdout: 'OPEN\n' } };
-  assert.match(text((await run('idle', open)).r), /PR https:\/\/github.com\/o\/r\/pull\/9 ainda está aberto/);
-  const git = { 'git rev-parse --abbrev-ref HEAD': { code: 0, stdout: 'feature/x\n' }, 'git rev-list --count @{u}..HEAD': { code: 0, stdout: '2\n' } };
-  assert.match(text((await run('idle', git)).r), /2 commit\(s\) sem push em feature\/x/);
-  const never = { 'git rev-parse --abbrev-ref HEAD': { code: 0, stdout: 'feature/x\n' }, 'git rev-list --count HEAD --not --remotes': { code: 0, stdout: '3\n' } };
-  assert.match(text((await run('idle', never)).r), /nunca foi enviada \(3 commit/);
-  const dirty = { 'gh pr view https://github.com/o/r/pull/9 --json state -q .state': { code: 0, stdout: 'MERGED' }, 'git rev-parse --abbrev-ref HEAD': { code: 0, stdout: 'main\n' }, 'git rev-list --count @{u}..HEAD': { code: 0, stdout: '0' }, 'git status --porcelain': { code: 0, stdout: ' M a\n?? b\n' } };
-  const { r, ctx } = await run('idle', dirty);
-  assert.equal(r.isError, undefined);
-  assert.deepEqual(body(r).warnings, ['2 arquivo(s) alterados sem commit em /repo']);
-  assert.equal(ctx.links.nodes[ctx.links.byTab('w')].card.doneBecause, 'PR mergeado');
-});
-
-test('sessions_list traz o estado do cartão de cada sessão e as novidades da fila, uma vez', async () => {
-  const sessions = [{ id: 'me', kind: 'claude', title: 'g' }, { id: 'w', kind: 'claude', title: 'w', status: 'idle' }];
-  const ctx = makeCtx({ sessions });
-  await tools.handle('sessions_card', { tabId: 'w', state: 'needs_you', headline: 'merge o PR' }, ctx);
-  const me = ctx.links.byTab('me');
-  ctx.links.nodes[me].events = [{ key: ctx.links.byTab('w'), kind: 'direct', text: 'para', at: 1 }];
-  const first = body(await tools.handle('sessions_list', { mine: true }, ctx));
-  assert.deepEqual([first.sessions[0].cardState, first.sessions[0].cardHeadline, first.sessions[0].cardAuto], ['needs_you', undefined, undefined], 'the headline the manager wrote is not sent back');
-  assert.deepEqual(first.events, ['- O usuário escreveu direto para "w": "para"']);
-  assert.equal(body(await tools.handle('sessions_list', { mine: true }, ctx)).events, undefined);
-});
-
-test('a done card no longer closes the tab: keepOpen is kept as given and the result says nothing about closing', async () => {
-  const sessions = [{ id: 'me', kind: 'claude', title: 'g' }, { id: 'w', kind: 'claude', title: 'w', status: 'idle', sessionId: 's-w' }];
-  const ctx = makeCtx({ sessions });
-  const me = ctx.links.add({ tabId: 'me', name: 'g', manager: true });
-  const w = ctx.links.add({ tabId: 'w', parent: me, name: 'w' });
-  const done = (extra) => tools.handle('sessions_card', { tabId: 'w', state: 'done', doneBecause: 'PR mergeado', ...extra }, ctx);
-  assert.equal(body(await done({ keepOpen: 'false' })).closes, undefined);
-  assert.deepEqual([ctx.links.nodes[w].card.keepOpen, 'closeFor' in ctx.links.nodes[w].card], [false, false]);
-  await done({ keepOpen: true });
-  assert.equal(ctx.links.nodes[w].card.keepOpen, true);
-});
-
-test('sessions_close tira da fila do gerente o que a sessão tinha só quando a aba fecha', async () => {
-  const relay = require('../lib/relay');
-  const sessions = [{ id: 'me', kind: 'claude', title: 'g' }, { id: 'w', kind: 'claude', title: 'w', status: 'idle' }];
-  const ctx = makeCtx({ sessions });
-  const me = ctx.links.add({ tabId: 'me', name: 'g', manager: true });
-  const w = ctx.links.add({ tabId: 'w', parent: me, name: 'w' });
-  relay.queue(ctx.links, w, { kind: 'error', text: 'rate_limit' });
-  relay.queue(ctx.links, w, { kind: 'direct', text: 'x' });
-  const request = ctx.request;
-  ctx.request = async (method, params) => {
-    if (method === 'session.close') throw new Error('não fechou');
-    return request(method, params);
-  };
-  assert.equal((await tools.handle('sessions_close', { tabId: 'w' }, ctx)).isError, true);
-  assert.equal(ctx.links.nodes[me].events.length, 2, 'a aba continua aberta: os avisos ficam');
-  ctx.request = request;
-  await tools.handle('sessions_close', { tabId: 'w' }, ctx);
-  assert.deepEqual(ctx.links.nodes[me].events, []);
-});
-
 test('sessions_send confirms delivery by the prompt hook, also into a running turn, and lists what was never confirmed', async () => {
-  const { Sent } = require('../lib/relay');
+  const { Sent } = require('../lib/sent');
   const sent = new Sent();
   const sessions = [
     { id: 'me', kind: 'claude', title: 'g' },
@@ -488,45 +332,7 @@ test('an old tabId from before a Maestria restart reaches the same conversation 
   const res = body(await tools.handle('sessions_send', { tabId: 'old', text: 'go on' }, ctx));
   assert.deepEqual(res.tabIdChanged, { from: 'old', to: 'new' });
   assert.deepEqual(ctx.calls.find((c) => c.method === 'terminal.sendText').params, { tabId: 'new', text: 'go on', submit: true });
-  const card = body(await tools.handle('sessions_card', { tabId: 'old', state: 'working', headline: 'x' }, ctx));
-  assert.equal(card.tabIdChanged.to, 'new');
-  assert.equal(ctx.links.nodes[w].card.headline, 'x');
   assert.equal(ctx.links.current('nobody'), null);
-});
-
-test('sessions_list shows what the panel shows when the tab ended mid-turn under a "working" card', async () => {
-  const sessions = [
-    { id: 'me', kind: 'claude', title: 'g' },
-    { id: 'w', kind: 'claude', title: 'w', status: 'ended' },
-  ];
-  const ctx = makeCtx({ sessions });
-  const g = ctx.links.add({ tabId: 'me', name: 'g', manager: true });
-  const w = ctx.links.add({ tabId: 'w', parent: g, name: 'w' });
-  ctx.links.nodes[w].card = { state: 'working', headline: 'suite', at: 1, busy: true };
-  const s = body(await tools.handle('sessions_list', {}, ctx)).sessions.find((x) => x.tabId === 'w');
-  assert.equal(s.cardState, 'working');
-  assert.equal(s.cardShows, 'needs_you');
-  assert.equal(s.cardFlag, 'interrupted');
-});
-
-test('sessions_list reads the facts like the panel: a resting tab under a done card is not flagged, a hooks-open turn is working', async () => {
-  const sessions = [
-    { id: 'me', kind: 'claude', title: 'g' },
-    { id: 'd', kind: 'claude', title: 'd', status: 'idle', sessionId: 'sd' },
-    { id: 'r', kind: 'claude', title: 'r', status: 'ready', sessionId: 'sr' },
-  ];
-  const ctx = makeCtx({ sessions });
-  ctx.withFacts = (list) => list.map((x) => (x.sessionId === 'sr' ? { ...x, facts: { busy: true, lastEventAt: Date.now() - 60 * 1000, prs: [] } } : x));
-  const g = ctx.links.add({ tabId: 'me', name: 'g', manager: true });
-  const d = ctx.links.add({ tabId: 'd', parent: g, name: 'd' });
-  const r = ctx.links.add({ tabId: 'r', parent: g, name: 'r' });
-  ctx.links.nodes[d].card = { state: 'done', headline: 'ok', doneBecause: 'PR #1 merged', at: 1 };
-  ctx.links.nodes[r].card = { state: 'working', headline: 'compacting', at: 1 };
-  const list = body(await tools.handle('sessions_list', {}, ctx)).sessions;
-  const of = (id) => list.find((x) => x.tabId === id);
-  assert.deepEqual(list.map((x) => x.tabId).sort(), ['d', 'r']);
-  assert.equal(of('d').cardShows, undefined);
-  assert.equal(of('r').cardShows, undefined);
 });
 
 test('sessions_send and sessions_close take tabIds: one result per tab, a failure does not stop the others', async () => {
@@ -547,14 +353,85 @@ test('sessions_send and sessions_close take tabIds: one result per tab, a failur
   for (const args of [{ tabIds: [], text: 'x' }, { tabIds: ['a'], tabId: 'a', text: 'x' }, { text: 'x' }]) assert.equal((await tools.handle('sessions_send', args, ctx)).isError, true);
 });
 
-test('sessions_card keeps the title short: a headline that repeats the question is dropped, a long one is flagged', async () => {
-  const ctx = makeCtx({ sessions: [{ id: 'me', kind: 'claude', title: 'g' }, { id: 'w', kind: 'claude', title: 'w', status: 'idle' }] });
-  const first = body(await tools.handle('sessions_card', { tabId: 'w', state: 'needs_you', headline: 'Qual banner usar?', action: { kind: 'question', text: 'qual banner usar', options: [{ label: 'azul' }] } }, ctx));
-  const w = ctx.links.nodes[ctx.links.byTab('w')];
-  assert.equal(w.card.headline, null);
-  assert.deepEqual(Object.keys(first).sort(), ['link', 'panel']);
-  const long = 'x'.repeat(130);
-  const second = body(await tools.handle('sessions_card', { tabId: 'w', state: 'working', headline: long }, ctx));
-  assert.equal(w.card.headline, long);
-  assert.match(second.warnings[0], /130 chars/);
+
+/** A manager "g" with the session "w" (the caller) under it; [manager] overrides the manager's tab. */
+function asking(manager = {}, over = {}) {
+  const { Sent } = require('../lib/sent');
+  const sent = new Sent();
+  const sessions = [
+    { id: 'g', kind: 'claude', title: '▲ [G] tarefas', status: 'idle', ...manager },
+    { id: 'w', kind: 'claude', title: '▲ [S] TASK#7 export', status: 'tool' },
+  ];
+  const ctx = makeCtx({ sessions, tabId: 'w', sent, sleep: async () => {}, ...over });
+  const request = ctx.request;
+  ctx.request = async (m, p) => {
+    if (m === 'terminal.sendText') {
+      sent.note(p.tabId, p.text);
+      sent.take(p.tabId, p.text);
+    }
+    return request(m, p);
+  };
+  const g = ctx.links.add({ tabId: 'g', name: 'tarefas', manager: true });
+  const w = ctx.links.add({ tabId: 'w', parent: g, name: 'export' });
+  return { ctx, g, w, typed: () => ctx.calls.filter((c) => c.method === 'terminal.sendText').map((c) => c.params) };
+}
+
+test('sessions_ask_manager types a framed question into the manager tab and says it was delivered', async () => {
+  const { ctx, w, typed } = asking();
+  const res = body(await tools.handle('sessions_ask_manager', { question: ' A or B? ', context: 'B breaks the API' }, ctx));
+  assert.deepEqual(res, { manager: 'tarefas', delivered: true });
+  assert.deepEqual(typed(), [{ tabId: 'g', submit: true, text: '[sessions] TASK#7 export (tabId w) asks: A or B?\ncontext: B breaks the API\nAnswer with sessions_send to tabId w.' }]);
+  assert.deepEqual(ctx.links.nodes[w].asking.text, 'A or B?');
+  assert.ok(ctx.saves() > 0);
+  const busy = asking({ status: 'tool' });
+  assert.deepEqual(body(await tools.handle('sessions_ask_manager', { question: 'x' }, busy.ctx)), { manager: 'tarefas', delivered: true, intoRunningTurn: true });
+  assert.equal(busy.typed()[0].text, '[sessions] TASK#7 export (tabId w) asks: x\nAnswer with sessions_send to tabId w.');
+});
+
+test('sessions_ask_manager is refused without a manager, with the manager closed or waiting on the user, and without a question', async () => {
+  const text = (r) => (assert.equal(r.isError, true), r.content[0].text);
+  const loose = asking();
+  loose.ctx.links.remove(loose.g);
+  assert.match(text(await tools.handle('sessions_ask_manager', { question: 'x' }, loose.ctx)), /no manager/);
+  const top = asking({}, { tabId: 'g' });
+  assert.match(text(await tools.handle('sessions_ask_manager', { question: 'x' }, top.ctx)), /no manager/, 'a manager has no manager');
+  for (const [manager, re] of [[{ exited: true }, /tab is closed/], [{ status: 'waitingPermission' }, /waiting on the user/], [{ needsYou: true, status: 'idle' }, /waiting on the user/], [{ kind: 'shell' }, /tab is closed/]]) {
+    const { ctx, w, typed } = asking(manager);
+    assert.match(text(await tools.handle('sessions_ask_manager', { question: 'x' }, ctx)), re, JSON.stringify(manager));
+    assert.deepEqual(typed(), []);
+    assert.equal(ctx.links.nodes[w].asking, undefined, 'a refused question is not pending');
+  }
+  const { ctx, typed } = asking();
+  assert.match(text(await tools.handle('sessions_ask_manager', { question: '  ' }, ctx)), /question is required/);
+  assert.deepEqual(typed(), []);
+});
+
+test('sessions_ask_manager: one open question per session, until the manager answers with sessions_send or an hour passes', async () => {
+  const { ctx, w, typed } = asking();
+  await tools.handle('sessions_ask_manager', { question: 'first' }, ctx);
+  const again = await tools.handle('sessions_ask_manager', { question: 'second' }, ctx);
+  assert.equal(again.isError, true);
+  assert.match(again.content[0].text, /already asked your manager at \d\d:\d\d/);
+  assert.equal(typed().length, 1);
+  ctx.tabId = 'g';
+  await tools.handle('sessions_send', { tabId: 'w', text: 'go with A' }, ctx);
+  assert.equal(ctx.links.nodes[w].asking, undefined, 'the answer clears the question');
+  ctx.tabId = 'w';
+  assert.equal((await tools.handle('sessions_ask_manager', { question: 'second' }, ctx)).isError, undefined);
+  ctx.links.nodes[w].asking.at = Date.now() - tools.ASK_MS - 1;
+  assert.equal((await tools.handle('sessions_ask_manager', { question: 'third' }, ctx)).isError, undefined, 'an unanswered question expires');
+  assert.equal(ctx.links.nodes[w].asking.text, 'third');
+});
+
+test('sessions_ask_manager that fails to type leaves no open question', async () => {
+  const { ctx, w } = asking();
+  const request = ctx.request;
+  ctx.request = async (m, p) => {
+    if (m === 'terminal.sendText') throw new Error('pty gone');
+    return request(m, p);
+  };
+  const r = await tools.handle('sessions_ask_manager', { question: 'x' }, ctx);
+  assert.equal(r.isError, true);
+  assert.match(r.content[0].text, /pty gone/);
+  assert.equal(ctx.links.nodes[w].asking, undefined);
 });

@@ -202,14 +202,3 @@ test('a restored tab that wakes and hibernates again before any prompt is not a 
   assert.deepEqual(r.observe([parked('calm')]), []);
   assert.equal(new ReportStore(dir).readDay('2026-12-05').length, 1);
 });
-
-test('the manager hears that a session was cut mid-turn by the reboot, not that it hibernated', () => {
-  const relay = require('../lib/relay');
-  const links = new Links({}, () => 1);
-  const g = links.add({ tabId: 'g', name: 'g', manager: true });
-  const w = links.add({ tabId: 'tab-busy', parent: g, name: 'busy' });
-  relay.queue(links, w, { kind: 'interrupted', text: 'reboot' });
-  const text = relay.digest(links, links.nodes[g].events, [parked('busy')], BOOT + MIN, {});
-  assert.match(text, /interrompida no meio do turno pelo reboot da máquina/);
-  assert.doesNotMatch(text, /hibernou/);
-});

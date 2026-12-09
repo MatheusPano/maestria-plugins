@@ -1,23 +1,17 @@
 'use strict';
-// main.js liga `tool.call` a handle(). ctx: { request, home, cwd, tabId, isDir, links, save, showPanel, log } (os testes passam um falso).
+// main.js wires `tool.call` to handle(). ctx: { request, withFacts, home, cwd, tabId, isDir, links, sent, save, report, log } (the tests pass a fake).
 
 const path = require('path');
 const { tinted, colorOf, isOpen, bare } = require('./links');
 const { typeInto } = require('./wake');
-const { STATES, MAX_BULLETS, RESTING, PROMPT, agentsOf, commandsOf, behindOf, behind, running, sameText } = require('./cards');
-const { stateOf } = require('./state');
-const relay = require('./relay');
+const { RESTING, PROMPT, agentsOf, commandsOf, behindOf, behind, running, plain } = require('./cards');
+const { stateOf, ownedPrs } = require('./state');
 const modelOf = require('./model');
-const { proofOf, audioOf, ProofError } = require('./proof');
 
-const KINDS = ['command', 'question', 'approve'];
-const LINK = 'maestria://maestria.sessions';
-const cardLink = (tabId) => `${LINK}/card/${tabId}`;
-const panelLink = (tabId) => `${LINK}/panel/${tabId}`;
-const MAX_OPTIONS = 6;
-const HEADLINE_MAX = 100;
 const CONFIRM_STEPS = 20;
 const CONFIRM_STEP_MS = 250;
+/** One open question per session: a new ask waits for the manager's answer (sessions_send) or for the user, at most this long. */
+const ASK_MS = 60 * 60 * 1000;
 
 const ok = (v) => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v) }] });
 const fail = (s) => ({ content: [{ type: 'text', text: String(s) }], isError: true });
@@ -112,32 +106,13 @@ function summary(s, links, sent, replyOf) {
     manager: Boolean(n && n.manager),
     lastPrompt: act.lastPrompt ?? null,
     lastMessage: act.lastMessage ?? null,
-    ...(n && n.card ? cardSummary(n.card, withReply(s, replyOf)) : {}),
+    ...factsOf(withReply(s, replyOf), n),
     ...queuedOf(sent, s.id),
   };
 }
 
-/** The last reply joined to a stopped session, as the panel sees it (the card's state depends on it). */
+/** The last reply joined to a stopped session, as the panel sees it (the state depends on it: a reply ending in a question). */
 const withReply = (s, replyOf) => (replyOf && !s.reply && s.sessionId && !s.needsYou && (RESTING.has(s.status) || s.hibernated) ? { ...s, reply: replyOf(s) } : s);
-
-/** The panel's state, in the card's words: the board derives it from facts, never from the card. */
-const SHOWS = { running: 'working', yours: 'needs_you', ended: 'done' };
-
-/** The card as the manager wrote it, and what the panel shows now when the facts say otherwise (it ended mid-turn, waits on the user). */
-function cardSummary(card, s) {
-  const cut = card.state === 'working' && Boolean(card.busy) && !card.dismissed && (Boolean(s.hibernated) || s.status === 'ended');
-  const st = stateOf(s);
-  const calm = st.state === 'yours' && !st.reason.red && card.state === 'done';
-  const shows = cut ? 'needs_you' : calm ? 'done' : SHOWS[st.state];
-  return {
-    card: cardLink(s.id),
-    cardState: card.state,
-    cardHeadline: card.headline || null,
-    doneBecause: card.doneBecause || null,
-    ...(card.auto ? { cardAuto: true } : {}),
-    ...(shows !== card.state ? { cardShows: shows, ...(cut ? { cardFlag: 'interrupted: the tab ended or hibernated mid-turn' } : {}) } : {}),
-  };
-}
 
 /** The messages sent with sessions_send that the session has not taken as a prompt yet (no prompt hook seen for them). */
 function queuedOf(sent, tabId) {
@@ -145,28 +120,50 @@ function queuedOf(sent, tabId) {
   return q.length ? { unconfirmedSends: q.map((m) => ({ text: m.text.length > 200 ? `${m.text.slice(0, 200)}…` : m.text, at: new Date(m.at).toISOString() })) } : {};
 }
 
-const LEAN_MESSAGE = 160;
-const LEAN_TRUNK = new Set(['main', 'master', 'develop', 'dev', 'HEAD']);
+const TEXT = 300;
+const TRUNK = new Set(['main', 'master', 'develop', 'dev', 'HEAD']);
+const clip = (text) => {
+  const t = Array.from(plain(text).replace(/\s+/g, ' ').trim());
+  return t.length > TEXT ? `${t.slice(0, TEXT).join('')}…` : t.join('');
+};
+const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 
-/** The few fields a manager needs to act on a session, without what it wrote itself (its own headline); `all: true` returns the full summary instead. */
-function lean(s, links, sent, replyOf) {
-  const full = summary(s, links, sent, replyOf);
-  const auto = full.cardAuto && full.cardHeadline;
-  const message = auto ? null : full.lastMessage && full.lastMessage.length > LEAN_MESSAGE ? `${full.lastMessage.slice(0, LEAN_MESSAGE)}…` : full.lastMessage;
+/**
+ * What the board shows of the session [s] (with its facts), for the manager: the state and reason deduced from facts,
+ * the last prompt and reply, the PRs (own: the session created it, a prompt cited it or its head is the session's branch;
+ * only those drive the reason), the task and the branch; [node] adds the question it asked the manager, if unanswered.
+ */
+function factsOf(s, node) {
+  const st = stateOf(s);
+  const f = s.facts || {};
+  const asked = f.lastPrompt || (s.activity && s.activity.lastPrompt) || '';
+  const replied = (s.reply && s.reply.text) || f.lastReply || '';
+  const own = new Set(ownedPrs(f, s.branch).map((p) => p.url));
+  const prs = (f.prs || []).map((p) => ({ url: p.url, state: p.state || null, ci: p.ci || 'none', ...(own.has(p.url) ? { own: true } : {}) }));
   return {
-    tabId: full.tabId,
-    title: bare(full.title),
-    status: full.status,
-    ...(full.needsYou ? { needsYou: true } : {}),
-    ...(full.backgroundAgents ? { backgroundAgents: full.backgroundAgents } : {}),
-    ...(full.backgroundCommands ? { backgroundCommands: true } : {}),
-    ...(full.branch && !LEAN_TRUNK.has(full.branch) ? { branch: full.branch } : {}),
-    ...(message && !(full.cardState === 'done' && !full.cardShows) ? { lastMessage: message } : {}),
-    ...(full.card ? { cardState: full.cardState } : {}),
-    ...(auto ? { cardAuto: full.cardHeadline } : {}),
-    ...(full.cardShows ? { cardShows: full.cardShows } : {}),
-    ...(full.cardFlag ? { cardFlag: full.cardFlag.split(':')[0] } : {}),
-    ...(full.unconfirmedSends ? { unconfirmedSends: full.unconfirmedSends.map((m) => m.text) } : {}),
+    state: st.state,
+    ...(st.reason ? { reason: { code: st.reason.code, text: st.reason.text } } : {}),
+    ...(st.since ? { since: iso(st.since) } : {}),
+    ...(asked ? { asked: clip(asked) } : {}),
+    ...(replied ? { replied: clip(replied) } : {}),
+    ...(prs.length ? { prs } : {}),
+    ...(f.task ? { task: { number: f.task.number, state: f.task.state || null } } : {}),
+    ...(node && node.asking ? { asksManager: node.asking.text } : {}),
+  };
+}
+
+/** The fields a manager needs to act on a session, in compact JSON; `all: true` returns the full summary instead. */
+function lean(s, links, sent, replyOf) {
+  const n = links.node(links.byTab(s.id));
+  const agents = agentsOf(s);
+  return {
+    tabId: s.id,
+    title: bare(s.title),
+    ...factsOf(withReply(s, replyOf), n),
+    ...(s.branch && !TRUNK.has(s.branch) ? { branch: s.branch } : {}),
+    ...(agents ? { backgroundAgents: agents } : {}),
+    ...(commandsOf(s) ? { backgroundCommands: true } : {}),
+    ...(sent && sent.status(s.id).queued.length ? { unconfirmedSends: sent.status(s.id).queued.map((m) => m.text) } : {}),
   };
 }
 
@@ -177,7 +174,7 @@ async function list({ all: everything, mine }, ctx) {
   if (everything) {
     let out = open.map((s) => summary(s, ctx.links, ctx.sent, ctx.replyOf));
     if (mine) out = out.filter((s) => s.parentTabId === ctx.tabId);
-    return ok({ sessions: out, ...takeAnswers(ctx, open) });
+    return ok({ sessions: out });
   }
   const me = ctx.links.byTab(ctx.tabId);
   const tree = new Set(me ? ctx.links.subtree(me).slice(1).map((k) => ctx.links.nodes[k].tabId) : []);
@@ -187,25 +184,7 @@ async function list({ all: everything, mine }, ctx) {
   return ok({
     sessions: awake.map((s) => lean(s, ctx.links, ctx.sent, ctx.replyOf)),
     ...(sleeping ? { hibernated: sleeping, note: 'hibernated sessions are left out; sessions_send wakes one by tabId, `all: true` lists them' } : {}),
-    ...takeAnswers(ctx, open),
   });
-}
-
-/** O que chegou pra este gerente desde a última leitura (e esvazia): as respostas nos cartões e as novidades das sessões. */
-function takeAnswers(ctx, sessions = []) {
-  const n = ctx.links.node(ctx.links.byTab(ctx.tabId));
-  if (!n) return {};
-  const out = {};
-  if (n.inbox && n.inbox.length) {
-    out.answers = n.inbox.map(({ tabId, title, text, via }) => ({ tabId, title, text, ...(via && via !== 'terminal' ? { via } : {}) }));
-    n.inbox = [];
-  }
-  if (n.events && n.events.length) {
-    out.events = relay.lines(ctx.links, n.events, sessions);
-    n.events = [];
-  }
-  if (Object.keys(out).length) ctx.save();
-  return out;
 }
 
 /** Runs [one] for each of [tabIds] (or the single [tabId]); a failure on one tab is reported and does not stop the others. */
@@ -244,6 +223,11 @@ async function send({ tabId: asked, text }, ctx) {
     throw new ToolError(e.message);
   }
   const busy = running(ready);
+  const node = ctx.links.node(ctx.links.byTab(tabId));
+  if (node && node.asking) {
+    delete node.asking;
+    ctx.save();
+  }
   const delivered = await confirmed(ctx, tabId, body, sentAt);
   return ok({
     ...moved(asked, tabId),
@@ -302,146 +286,52 @@ async function close({ tabId: asked }, ctx) {
     ctx.report.undo(entry);
     throw e;
   }
-  relay.forget(links, key);
   ctx.save();
   const body = `${entry.name}: ${ctx.report.summary(entry.line)}`;
   await ctx.request('window.notify', { title: 'Sessão fechada pelo gerente', body }).catch(() => ctx.request('window.showBanner', { text: `fechada: ${body}` }).catch(() => {}));
   return ok({ ...moved(asked, tabId), closed: true });
 }
 
-function optionsOf(raw) {
-  if (raw == null) return [];
-  if (!Array.isArray(raw)) throw new ToolError('action.options precisa ser uma lista.');
-  if (raw.length > MAX_OPTIONS) throw new ToolError(`No máximo ${MAX_OPTIONS} opções.`);
-  return raw.map((o, i) => {
-    const label = String((o && o.label) || '').trim();
-    if (!label) throw new ToolError('cada opção precisa de label.');
-    return {
-      key: String((o && o.key) || String.fromCharCode(65 + i)).trim().slice(0, 3),
-      label,
-      recommended: Boolean(o && o.recommended),
-      audio: o && o.audio ? audioOf(o.audio).path : null,
-    };
-  });
-}
+const hm = (ms) => new Date(ms).toTimeString().slice(0, 5);
 
-function actionOf(action) {
-  if (!action) return null;
-  if (!action.text || !KINDS.includes(action.kind)) throw new ToolError(`action precisa de text e de kind ${KINDS.map((k) => `"${k}"`).join(', ')}.`);
-  const options = optionsOf(action.options);
-  if (options.length && action.kind !== 'question') throw new ToolError('options só vale numa action "question".');
-  return {
-    kind: action.kind,
-    text: String(action.text),
-    where: action.where ? String(action.where) : null,
-    tabId: action.tabId || null,
-    options,
-  };
-}
-
-const TRUNK = new Set(['main', 'master', 'develop', 'dev']);
-const PULL = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
-
-/** O que impede um "done" ([blockers]) e o que só merece aviso ([warnings]): sessão rodando ou esperando, PR aberto, commit sem push, pasta suja. */
-async function doneChecks(s, prs, ctx) {
-  const blockers = [];
-  const warnings = [];
-  if (s.needsYou || PROMPT.has(s.status)) blockers.push(`a sessão está esperando o usuário na aba (${s.statusLabel || s.status})`);
-  else if (s.status && !s.hibernated && !RESTING.has(s.status) && !['ended', 'unknown'].includes(s.status)) blockers.push(`a sessão ainda está trabalhando (${s.statusLabel || s.status})`);
-  else if (behindOf(s)) blockers.push(`a sessão ainda está ${behind(s)}`);
-  if (!ctx.exec) return { blockers, warnings };
-  for (const url of [...new Set(prs.filter((u) => PULL.test(u)).map((u) => u.match(PULL)[0]))]) {
-    const r = await ctx.exec('gh', ['pr', 'view', url, '--json', 'state', '-q', '.state']);
-    if (r.code !== 0) warnings.push(`não deu pra conferir ${url} com o gh`);
-    else if (r.stdout.trim() === 'OPEN') blockers.push(`o PR ${url} ainda está aberto`);
-  }
-  if (!s.cwd) return { blockers, warnings };
-  const git = (...args) => ctx.exec('git', ['-C', s.cwd, ...args]);
-  const head = await git('rev-parse', '--abbrev-ref', 'HEAD');
-  if (head.code !== 0) return { blockers, warnings };
-  const branch = head.stdout.trim();
-  const ahead = await git('rev-list', '--count', '@{u}..HEAD');
-  if (ahead.code === 0 && Number(ahead.stdout) > 0) blockers.push(`${Number(ahead.stdout)} commit(s) sem push em ${branch}`);
-  if (ahead.code !== 0 && !TRUNK.has(branch)) {
-    const local = await git('rev-list', '--count', 'HEAD', '--not', '--remotes');
-    if (local.code === 0 && Number(local.stdout) > 0) blockers.push(`a branch ${branch} nunca foi enviada (${Number(local.stdout)} commit(s) só aqui)`);
-  }
-  const dirty = await git('status', '--porcelain');
-  if (dirty.code === 0 && dirty.stdout.trim()) warnings.push(`${dirty.stdout.trim().split('\n').length} arquivo(s) alterados sem commit em ${s.cwd}`);
-  return { blockers, warnings };
-}
-
-async function card({ tabId: asked, state, headline, bullets, action, proof, doneBecause, keepOpen }, ctx) {
-  if (!STATES.includes(state)) throw new ToolError(`state precisa ser um de: ${STATES.join(', ')}.`);
-  const because = String(doneBecause || '').trim();
-  if (state === 'done' && !because) {
-    throw new ToolError('done precisa de doneBecause: o que fez a tarefa acabar (ex.: "PR #12 mergeado", "deploy feito", "só investigação, sem código"). Se ainda falta algo, é needs_you ou working.');
-  }
-  const list = (Array.isArray(bullets) ? bullets : []).map((b) => String(b).trim()).filter(Boolean);
-  if (list.length > MAX_BULLETS) throw new ToolError(`No máximo ${MAX_BULLETS} bullets por cartão.`);
-  const act = actionOf(action);
-  const title = headline ? String(headline).trim() : null;
-  const shortTitle = title && act && sameText(title, act.text) ? null : title;
-  const tabId = await currentTab(ctx, asked);
-  if (tabId === ctx.tabId) throw new ToolError('O cartão é de uma sessão que você abriu, não de você: passe o tabId dela.');
-  const mine = ctx.links.byTab(ctx.tabId);
-  const theirs = ctx.links.byTab(tabId);
-  if (theirs && !(mine && ctx.links.subtree(mine).includes(theirs))) {
-    throw new ToolError(`A aba ${tabId} está na árvore de outro gerente; só escreve cartão de quem você abriu ou ligou.`);
-  }
-  const s = await liveTab(ctx, tabId);
-  if (act && act.tabId) {
-    act.tabId = await currentTab(ctx, act.tabId);
-    await liveTab(ctx, act.tabId);
-  }
-  let staged;
-  try {
-    staged = proofOf(proof, ctx.dataDir);
-  } catch (e) {
-    if (e instanceof ProofError) throw new ToolError(e.message);
-    throw e;
-  }
-  let warnings = [];
-  if (shortTitle && Array.from(shortTitle).length > HEADLINE_MAX) warnings.push(`headline has ${Array.from(shortTitle).length} chars: keep it under ${HEADLINE_MAX}, with the question or command only in action.text`);
-  if (state === 'done') {
-    const found = ctx.prsOf ? ctx.prsOf(s) : [];
-    const checked = await doneChecks(s, [...((staged && staged.prs) || []).map((p) => p.url), ...found], ctx);
-    if (checked.blockers.length) {
-      throw new ToolError(`Ainda não é done: ${checked.blockers.join('; ')}. Use needs_you (com o PR em proof) ou working, e diga ao usuário o que falta.`);
-    }
-    warnings = [...warnings, ...checked.warnings];
-  }
-  const parent = await parentOf(ctx);
-  if (!parent) throw new ToolError('Só um gerente escreve cartões: chame de uma sessão da Maestria.');
+/**
+ * A managed session asks its manager: types a framed question into the manager's tab. Refused without a manager, with
+ * the manager's tab closed or waiting on the user, and while an earlier question of the same session is unanswered.
+ */
+async function askManager({ question, context }, ctx) {
+  const body = String(question || '').trim();
+  if (!body) throw new ToolError('question is required.');
   const { links } = ctx;
-  let key = links.byTab(tabId);
-  if (!key) {
-    key = links.link(tabId, parent, s.title);
-    await ctx.request('session.rename', { tabId, title: tinted(s.title, links.nodes[key].color, links.nodes[key].manager) }).catch(() => {});
-  }
-  const prev = links.nodes[key].card || {};
-  delete links.nodes[key].pending;
+  const node = links.node(links.byTab(ctx.tabId));
+  const boss = node && links.node(node.parent);
+  if (!boss) throw new ToolError('This session has no manager: end your turn with the question to the user instead.');
   const now = Date.now();
-  links.nodes[key].card = {
-    state,
-    headline: shortTitle,
-    bullets: list,
-    action: act,
-    proof: staged,
-    at: now,
-    since: prev.state === state && prev.since ? prev.since : now,
-    doneAt: state === 'done' ? (prev.state === 'done' && prev.doneAt) || now : null,
-    doneBecause: state === 'done' ? because : null,
-    busy: Boolean(links.nodes[key].busy),
-    onPrompt: PROMPT.has(s.status),
-    keepOpen: state === 'done' && keepOpen === true,
-  };
+  if (node.asking && now - node.asking.at < ASK_MS) {
+    throw new ToolError(`You already asked your manager at ${hm(node.asking.at)} and it has not answered yet: its answer arrives typed into this session. Wait for it, or end your turn with the question to the user.`);
+  }
+  const sessions = await sessionsOf(ctx);
+  const m = sessions.find((x) => x.id === boss.tabId && isOpen(x));
+  if (!m || m.kind !== 'claude') throw new ToolError('Your manager\'s tab is closed: end your turn with the question to the user instead.');
+  if (m.needsYou || PROMPT.has(m.status)) throw new ToolError('Your manager is waiting on the user (a permission or a question in its tab): end your turn with the question to the user instead.');
+  const me = sessions.find((x) => x.id === ctx.tabId);
+  const title = bare(me ? me.title : node.name) || node.name;
+  const extra = String(context || '').trim();
+  const text = [`[sessions] ${title} (tabId ${ctx.tabId}) asks: ${body}`, extra && `context: ${extra}`, `Answer with sessions_send to tabId ${ctx.tabId}.`].filter(Boolean).join('\n');
+  node.asking = { at: now, text: body.length > TEXT ? `${body.slice(0, TEXT)}…` : body };
   ctx.save();
-  if (ctx.showPanel) await ctx.showPanel(links.rootOf(key));
-  return ok({ ...moved(asked, tabId), link: cardLink(tabId), panel: panelLink(ctx.tabId), ...(warnings.length ? { warnings } : {}), ...takeAnswers(ctx, await sessionsOf(ctx)) });
+  const sentAt = Date.now();
+  try {
+    await typeInto({ request: ctx.request, list: () => sessionsOf(ctx) }, m, text);
+  } catch (e) {
+    delete node.asking;
+    ctx.save();
+    throw new ToolError(e.message);
+  }
+  const delivered = await confirmed(ctx, m.id, text, sentAt);
+  return ok({ manager: bare(m.title), delivered, ...(delivered && running(m) ? { intoRunningTurn: true } : {}) });
 }
 
-const HANDLERS = { sessions_open: open, sessions_list: list, sessions_send: (a, ctx) => each(a, ctx, send), sessions_rename: rename, sessions_card: card, sessions_close: (a, ctx) => each(a, ctx, close) };
+const HANDLERS = { sessions_open: open, sessions_list: list, sessions_send: (a, ctx) => each(a, ctx, send), sessions_rename: rename, sessions_close: (a, ctx) => each(a, ctx, close), sessions_ask_manager: askManager };
 
 async function handle(name, args, ctx) {
   const fn = HANDLERS[name];
@@ -455,4 +345,4 @@ async function handle(name, args, ctx) {
   }
 }
 
-module.exports = { handle, resolveCwd, ToolError, LINK };
+module.exports = { handle, resolveCwd, ToolError, ASK_MS };

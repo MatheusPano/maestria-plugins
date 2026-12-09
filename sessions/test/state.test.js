@@ -2,11 +2,11 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { stateOf, staleOf, redOf, concluded, asksQuestion, REASONS } = require('../lib/state');
+const { stateOf, staleOf, redOf, concluded, ownedPrs, asksQuestion, REASONS } = require('../lib/state');
 
 const NOW = Date.parse('2026-12-09T12:00:00Z');
 const MIN = 60 * 1000;
-const PR = (n, state, ci = 'none') => ({ url: `https://github.com/o/r/pull/${n}`, label: `#${n}`, state, ci });
+const PR = (n, state, ci = 'none', own = true) => ({ url: `https://github.com/o/r/pull/${n}`, label: `#${n}`, state, ci, ...(own ? { own } : {}) });
 
 const tab = (extra = {}, facts = {}) => ({ id: 't', kind: 'claude', title: 't', status: 'idle', sessionId: 's', facts: { prs: [], lastEventAt: NOW - 5 * MIN, ...facts }, ...extra });
 const of = (s) => {
@@ -86,4 +86,17 @@ test('a tab that hibernated while the hooks held its turn open is a red "continu
   assert.deepEqual([st.state, st.reason.code, st.reason.red, st.reason.hibernated], ['yours', 'continue', true, true]);
   assert.match(st.reason.text, /hibernou no meio do turno/);
   assert.deepEqual(of(tab({ status: 'ended', hibernated: true }, { busy: false })), ['yours', 'turn', false]);
+});
+
+test('only a PR of its own drives the reason and the conclusion: created by it, cited in a prompt to it, or headed on its branch', () => {
+  const other = PR(7, 'OPEN', 'ok', false);
+  const reply = { reply: { text: 'Vi o PR do colega.', at: NOW - MIN } };
+  assert.deepEqual(of(tab(reply, { prs: [other] })), ['yours', 'turn', false], 'a PR it only cited is listed, not its reason');
+  assert.deepEqual(of(tab({ ...reply, branch: 'feature/x' }, { prs: [{ ...other, head: 'feature/x' }] })), ['yours', 'pr', true], 'its branch');
+  assert.deepEqual(of(tab(reply, { branch: 'feature/x', prs: [{ ...other, head: 'feature/x' }] })), ['yours', 'pr', true], 'the branch the draft kept');
+  assert.deepEqual(of(tab({ ...reply, branch: 'feature/y' }, { prs: [{ ...other, head: 'feature/x' }] })), ['yours', 'turn', false], 'another branch');
+  assert.deepEqual(of(tab(reply, { prs: [{ ...other, own: true }] })), ['yours', 'pr', true], 'created or cited in a prompt');
+  assert.equal(concluded({ prs: [PR(1, 'MERGED', 'ok', false)] }), false, 'a merged PR of someone else concludes nothing');
+  assert.equal(concluded({ prs: [PR(1, 'MERGED', 'ok', false), PR(2, 'MERGED')] }), true);
+  assert.deepEqual(ownedPrs({ branch: 'b', prs: [other, { ...other, url: 'u2', head: 'b' }, { ...other, url: 'u3', own: true }] }).map((p) => p.url), ['u2', 'u3']);
 });

@@ -6,9 +6,6 @@ const { colorOf, bare, isOpen } = require('./links');
 const { compact } = require('./usage');
 const { RESTING, PROMPT, plain, running, closable, agentsOf, commandsOf, behindOf, behind, stateOf, staleOf, redOf, prNumber } = require('./state');
 
-/** The states sessions_card accepts (lib/tools.js); the board no longer reads them. */
-const STATES = ['working', 'needs_you', 'done'];
-const MAX_BULLETS = 3;
 const COLUMNS = [
   { state: 'yours', title: 'Sua vez', tone: 'red', empty: 'Ninguém esperando você.' },
   { state: 'running', title: 'Rodando', tone: 'accent', empty: 'Nenhuma sessão rodando.' },
@@ -19,9 +16,6 @@ const taskOf = (s) => {
   const m = `${s.title || ''} ${s.branch || ''}`.match(/\b(TASK|BUG)#\d+/i);
   return m ? m[0].toUpperCase() : null;
 };
-
-const loose = (t) => String(t || '').toLowerCase().replace(/[\s.?!:;,…]+/g, ' ').trim();
-const sameText = (a, b) => loose(a) === loose(b);
 
 const hex = (h) => 0xff000000 + parseInt(String(h).replace('#', ''), 16);
 const pad = (n) => String(n).padStart(2, '0');
@@ -325,7 +319,6 @@ function panel(links, key, sessions, library, ui, now) {
 }
 
 module.exports = {
-  sameText,
   hours,
   running,
   closable,
@@ -343,8 +336,6 @@ module.exports = {
   cardData,
   liveOf,
   taskOf,
-  STATES,
-  MAX_BULLETS,
   PROMPT,
   RESTING,
   plain,

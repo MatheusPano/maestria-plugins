@@ -29,7 +29,7 @@ function tree() {
     gone: kid('gone', 'fechada', null),
   };
   const since = { fresh: NOW - HOUR, old1: NOW - 130 * HOUR, old2: NOW - 424 * HOUR };
-  const facts = (id) => ({ prs: [{ url: `https://github.com/o/r/pull/${id.length}`, state: 'OPEN', ci: 'ok' }], stopAt: since[id], lastEventAt: since[id] });
+  const facts = (id) => ({ prs: [{ url: `https://github.com/o/r/pull/${id.length}`, state: 'OPEN', ci: 'ok', own: true }], stopAt: since[id], lastEventAt: since[id] });
   const sessions = [
     { id: 'g', kind: 'claude', title: '▲ [G] Bootcamp', status: 'idle', sessionId: 's-g', reply: { text: 'Abri as sessões.', at: NOW - 2 * HOUR } },
     ...['fresh', 'old1', 'old2'].map((id) => ({ id, kind: 'claude', title: id, status: 'idle', sessionId: `s-${id}`, facts: facts(id) })),

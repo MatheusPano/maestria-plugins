@@ -7,7 +7,7 @@ const { ALL, board, detail, managers, panel, taskOf, cardData } = require('../li
 
 const NOW = Date.parse('2026-11-09T12:00:00');
 const min = (m) => NOW - m * 60000;
-const PR = (n, state, ci = 'none') => ({ url: `https://github.com/o/r/pull/${n}`, label: `PR #${n} · r`, state, ci });
+const PR = (n, state, ci = 'none') => ({ url: `https://github.com/o/r/pull/${n}`, label: `PR #${n} · r`, state, ci, own: true });
 
 function setup() {
   const l = new Links({}, () => NOW);

@@ -61,12 +61,12 @@ function facts({ exec, fetcher = fetchJson, wiboor = () => readWiboor(wiboorConf
     return { hashes, unpushed: hashes.filter((h) => local.has(h)) };
   }
 
-  /** { state: OPEN | MERGED | CLOSED, ci: ok | running | failed | none } of the PR [url]. */
+  /** { state: OPEN | MERGED | CLOSED, ci: ok | running | failed | none, head: its branch } of the PR [url]. */
   const pr = cached(PR_TTL, async (url) => {
-    const r = await exec('gh', ['pr', 'view', url, '--json', 'state,mergedAt,statusCheckRollup']);
+    const r = await exec('gh', ['pr', 'view', url, '--json', 'state,mergedAt,statusCheckRollup,headRefName']);
     if (r.code !== 0) return null;
     const j = JSON.parse(r.stdout);
-    return j.state ? { state: String(j.state).toUpperCase(), ci: ciOf(j.statusCheckRollup) } : null;
+    return j.state ? { state: String(j.state).toUpperCase(), ci: ciOf(j.statusCheckRollup), ...(j.headRefName ? { head: String(j.headRefName) } : {}) } : null;
   }, now);
 
   const task = cached(TASK_TTL, async (ref) => {

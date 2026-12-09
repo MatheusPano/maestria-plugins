@@ -1,43 +1,14 @@
 'use strict';
-// A resposta de um cartão vai pro terminal da sessão (cópia na caixa do gerente), ou pro gerente se ela não pode receber.
+// What you write in a card box goes to the session's terminal, or to its manager when the session cannot take it.
 
 const { bare, isOpen } = require('./links');
 const { PROMPT, RESTING } = require('./cards');
 const { awake } = require('./wake');
 
-const INBOX = 50;
 const PENDING_MS = 3600 * 1000;
 
-/** A cópia, na caixa do gerente [parent], do que você mandou pra aba [tabId]. */
-function copy(parent, tabId, title, text, now) {
-  parent.inbox = [...(parent.inbox || []), { tabId, title, text, at: now, via: 'terminal' }].slice(-INBOX);
-}
-
-/** Você escreveu [text] para a sessão do nó [node] (resposta do cartão, caixa de mensagem ou direto na aba): o cartão sai de "precisa de você" e a vez é dela, até o gerente postar outro. */
-function handOver(node, text, now, message, viaManager = false) {
-  const was = { ...(node.card || {}) };
-  delete was.dismissed;
-  delete was.doneBecause;
-  node.card = {
-    ...was,
-    state: 'working',
-    action: null,
-    headline: `${message ? 'Você escreveu' : 'Você respondeu'}: ${text}`,
-    since: now,
-    doneAt: null,
-    answered: { text, at: now, ...(message ? { message: true } : {}), ...(viaManager ? { via: 'manager' } : {}) },
-  };
-}
-
-/** Você respondeu a pergunta ou a permissão na própria aba: o cartão "precisa de você" sem ação, postado enquanto a aba esperava, passa a vez pra sessão na hora. */
-function answeredInTab(node, now) {
-  if (!node.card || node.card.state !== 'needs_you' || node.card.action || !node.card.onPrompt) return false;
-  node.card = { ...node.card, state: 'working', action: null, headline: 'Você respondeu na aba.', since: now, doneAt: null, answered: { text: 'na aba', at: now } };
-  return true;
-}
-
-/** Manda [text] pela sessão do nó [key] e passa a vez pra ela; [message] é a caixa de mensagem do cartão. Devolve por onde foi.
- *  Com a aba num prompt (ou com respostas já na fila), a resposta entra na fila do nó e vai quando a aba sair do prompt. */
+/** Sends [text] to the session of the node [key]; [message] is the card's message box. Returns where it went.
+ *  With the tab at a prompt (or answers already queued), it joins the node's queue and goes when the tab leaves the prompt. */
 async function deliver(key, text, { links, request, list, notice, sessions, now = Date.now(), message = false, wait, boot = null }) {
   const io = { request, list, notice };
   const typed = (s, t) => request('terminal.sendText', { tabId: s.id, text: t, submit: true });
@@ -50,7 +21,6 @@ async function deliver(key, text, { links, request, list, notice, sessions, now 
   const title = bare(s ? s.title : node.name) || node.name;
   if (s && (PROMPT.has(s.status) || (node.pending && node.pending.length))) {
     node.pending = [...(node.pending || []), { text: body, at: now, message, boot }];
-    handOver(node, body, now, message);
     return { via: 'pending', title };
   }
   if (s && s.hibernated) s = await awake(io, s, wait);
@@ -61,11 +31,7 @@ async function deliver(key, text, { links, request, list, notice, sessions, now 
     if (!m || PROMPT.has(m.status)) throw new Error(`${title} não pode receber agora e o gerente também não: responda na aba`);
     const why = s ? s.statusLabel || s.status : 'fechada';
     await typed(m, `[resposta do usuário no cartão de ${title} (${why})] ${body}`);
-  } else {
-    await typed(s, body);
-    if (parent) copy(parent, s.id, title, body, now);
-  }
-  handOver(node, body, now, message, toManager);
+  } else await typed(s, body);
   return { via: toManager ? 'manager' : 'terminal', title };
 }
 
@@ -105,7 +71,6 @@ async function flushPending({ links, sessions, request, list, notice, boot, now 
     const done = (via) => {
       node.pending = (node.pending || []).filter((x) => !items.includes(x));
       if (!node.pending.length) delete node.pending;
-      if (node.card && node.card.answered) node.card = { ...node.card, answered: { ...node.card.answered, at: now, ...(via === 'manager' ? { via: 'manager' } : {}) } };
       out.push({ key, via, title });
     };
     const parent = links.node(node.parent);
@@ -115,7 +80,6 @@ async function flushPending({ links, sessions, request, list, notice, boot, now 
       if (s.hibernated) s = await awake(io, s, wait);
       if (PROMPT.has(s.status)) continue;
       await request('terminal.sendText', { tabId: s.id, text: joined(items), submit: true });
-      if (parent) copy(parent, s.id, title, joined(items), now);
       done('terminal');
       continue;
     }
@@ -140,11 +104,11 @@ async function flushPending({ links, sessions, request, list, notice, boot, now 
   return out;
 }
 
-/** Sua resposta guardada deixou de valer: você escreveu direto na aba, o gerente postou outro cartão ou você dispensou. */
+/** Your held answer no longer applies: you wrote straight into the tab. */
 function dropPending(node) {
   if (!node || !node.pending) return false;
   delete node.pending;
   return true;
 }
 
-module.exports = { deliver, flushPending, dropPending, handOver, answeredInTab, copy, PENDING_MS };
+module.exports = { deliver, flushPending, dropPending, PENDING_MS };

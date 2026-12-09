@@ -11,7 +11,7 @@ const NOW = Date.parse('2026-12-09T12:00:00');
 const min = (m) => NOW - m * 60000;
 const LONG = 'api-de-pagamentos-recorrentes-com-um-nome-bem-comprido-que-nao-cabe-em-lugar-nenhum';
 const WORDS = 'texto com muitas palavras que precisa quebrar em varias linhas quando o espaco acaba de vez';
-const PR = (n, state, ci) => ({ url: `https://github.com/MatheusPano/maestria-plugins/pull/${n}`, label: `PR #${n}`, state, ci });
+const PR = (n, state, ci) => ({ url: `https://github.com/MatheusPano/maestria-plugins/pull/${n}`, label: `PR #${n}`, state, ci, own: true });
 
 /** [name, session, facts, ui flags]: one per card variant. */
 const VARIANTS = [

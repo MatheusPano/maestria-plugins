@@ -61,11 +61,20 @@ const prNumber = (url) => {
 /** The tab hibernated while the hooks still held its turn open: the work was cut off. */
 const cutOf = (s) => Boolean(s && s.hibernated && s.facts && s.facts.busy);
 
-/** Concluded by fact: the Wiboor task is finished, or every cited PR is merged and none is open. */
-function concluded(f) {
+/**
+ * The PRs that are the conversation's own: it created them (`gh pr create`), a prompt to it cited them, or their head
+ * branch is its branch. Any other PR it cites stays in the facts and drives neither the reason nor the outcome.
+ */
+const ownedPrs = (f, branch = '') => {
+  const mine = branch || (f && f.branch) || '';
+  return ((f && f.prs) || []).filter((p) => p.own || (Boolean(p.head) && p.head === mine));
+};
+
+/** Concluded by fact: the Wiboor task is finished, or every PR of its own is merged and none is open. */
+function concluded(f, branch = '') {
   if (!f) return false;
   if (f.task && f.task.state === 'FINISHED') return true;
-  const prs = f.prs || [];
+  const prs = ownedPrs(f, branch);
   return prs.length > 0 && prs.every((p) => p.state === 'MERGED');
 }
 
@@ -93,12 +102,12 @@ function stateOf(s, now = Date.now()) {
   const reply = replyOf(s);
   const since = (reply && reply.at) || (f && f.stopAt) || last;
   if (f && f.error) return yours('error', f.error.text ? `erro: ${f.error.text}` : 'o turno terminou com erro', f.error.at || since);
-  const open = ((f && f.prs) || []).filter((p) => p.state === 'OPEN');
+  const open = ownedPrs(f, s.branch).filter((p) => p.state === 'OPEN');
   if (open.length) {
     const pr = open[open.length - 1];
     return yours('pr', `revisar/mergear PR ${prNumber(pr.url)}`.trim(), since, { pr: { url: pr.url, ci: pr.ci || 'none' } });
   }
-  if (concluded(f)) return yours('done', f.task && f.task.state === 'FINISHED' ? `concluiu: ${f.task.number} finalizada` : 'concluiu: PRs mergeados', since);
+  if (concluded(f, s.branch)) return yours('done', f.task && f.task.state === 'FINISHED' ? `concluiu: ${f.task.number} finalizada` : 'concluiu: PRs mergeados', since);
   if (reply && asksQuestion(reply.text)) return yours('question', 'a resposta termina em pergunta', since);
   const used = Boolean(reply || (f && f.promptAt) || (s.activity && s.activity.lastPrompt));
   return yours('turn', used ? 'terminou o turno' : 'esperando o primeiro pedido', since);
@@ -129,6 +138,7 @@ module.exports = {
   running,
   closable,
   concluded,
+  ownedPrs,
   cutOf,
   prNumber,
   stateOf,
