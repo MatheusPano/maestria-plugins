@@ -187,6 +187,10 @@ class Reporter {
       } else if (this.sync(d, s)) this.dirty = true;
       this.missing.delete(sessionId);
       this.seen.add(sessionId);
+      if (s.restored && s.hibernated && !this.diedOf(s)) {
+        ended.push({ line: this.finish(d, { ...this.restoredDeath(d, s.restored), restoredAt: s.restored.at }), closed: false, key: d.key });
+        continue;
+      }
       if (Boolean(d.hibernated) !== Boolean(s.hibernated)) {
         d.hibernated = Boolean(s.hibernated);
         this.dirty = true;
@@ -207,6 +211,28 @@ class Reporter {
     ended.push(...this.lostTabs(tabs, ended));
     if (this.dirty || now - this.savedAt > SAVE_EVERY) this.save();
     return ended.filter(Boolean);
+  }
+
+  /** How the process of a tab the app restored parked died: a reboot at the boot, else a death at the last sign of life. */
+  restoredDeath(d, restored) {
+    const at = Date.parse(restored.at) || this.now();
+    if (restored.cause === 'reboot') return { outcome: 'reboot', midTurn: Boolean(d.busy), rebootAt: at, end: at };
+    return { ...reports.deathOf(d, null), end: Math.max(d.seenAt || 0, d.lastEventAt || 0) || at };
+  }
+
+  /** The line already written for the death the restored tab [s] reports, if any. */
+  diedOf(s) {
+    const last = this.store.last(s.sessionId);
+    return last && last.line.restoredAt === s.restored.at ? last.line : null;
+  }
+
+  /** Whether the restored conversation of [s] was in a turn when it died: the draft of the parked tab, else the line of that death. */
+  midTurnOf(s) {
+    const d = this.drafts[s.sessionId];
+    if (d && s.hibernated) return Boolean(d.busy);
+    const last = this.store.last(s.sessionId);
+    const line = last && last.line;
+    return Boolean(line && line.midTurn && (line.outcome === 'reboot' || line.outcome === 'interrupted'));
   }
 
   /** Tabs this run listed that are gone for two reads with no draft to end (their conversation already has a line): closed all the same. */
@@ -272,8 +298,9 @@ class Reporter {
     }
   }
 
-  finish(d, { outcome, midTurn = false, rebootAt = null, end, by = '' }) {
+  finish(d, { outcome, midTurn = false, rebootAt = null, end, by = '', restoredAt = null }) {
     const line = reports.lineOf(d, { end, outcome, midTurn, rebootAt, by });
+    if (restoredAt) line.restoredAt = restoredAt;
     this.store.add(line);
     if (d.sessionId) this.ended.add(d.sessionId);
     if (d.tabId) this.endedTabs.add(d.tabId);

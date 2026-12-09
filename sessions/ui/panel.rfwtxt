@@ -264,6 +264,7 @@ widget Card = Box(
       ),
       "reply": Reply(c: args.c),
       "resume": Gap(child: Row(children: [Btn(label: "retomar a conversa", icon: "play", act: args.c.acts.resume, kind: "pri")])),
+      "continue": Gap(child: Row(children: [Btn(label: "continuar", icon: "play", act: args.c.acts.continue, kind: "pri")])),
       default: SizedBox(),
     },
     switch args.c.canMessage {
@@ -1128,6 +1129,7 @@ widget detail = SingleChildScrollView(
                   "approve": Approve(c: data.card),
                   "reply": Reply(c: data.card, full: true),
                   "resume": Gap(child: Row(children: [Btn(label: "retomar a conversa", icon: "play", act: data.card.acts.resume, kind: "pri")])),
+                  "continue": Gap(child: Row(children: [Btn(label: "continuar", icon: "play", act: data.card.acts.continue, kind: "pri")])),
                   default: SizedBox(),
                 },
                 switch data.card.hasNotes {

@@ -3,6 +3,7 @@
 
 const { colorOf, bare, isOpen } = require('./links');
 const { compact } = require('./usage');
+const { continueOf } = require('./revive');
 
 const STATES = ['working', 'needs_you', 'done'];
 const MAX_BULLETS = 3;
@@ -68,6 +69,7 @@ function flagOf(card, session, now = Date.now()) {
 function stateOf(card, session, now = Date.now()) {
   if (behindOf(session) && !(card && card.state === 'needs_you' && card.action)) return card && card.dismissed ? 'done' : 'working';
   if (session && session.needsYou) return 'needs_you';
+  if (continueOf(session) && !(card && card.dismissed)) return 'needs_you';
   if (repliedOf(card, session)) return 'needs_you';
   if (flagOf(card, session, now)) return 'needs_you';
   if (card && card.state === 'done') return running(session) && !card.dismissed ? 'working' : 'done';
@@ -175,6 +177,7 @@ const waitOf = (session) => WAITS[session && session.status] || `Esperando você
 const BADGES = {
   stalled: ['parou?', 'yellow'],
   interrupted: ['interrompida', 'red'],
+  continue: ['interrompida', 'red'],
   wait: ['na aba', 'red'],
   question: ['decisão', 'red'],
   approve: ['decisão', 'red'],
@@ -208,6 +211,7 @@ function cardData({ key, node, session, card }, live, ui, now, thumbs = null) {
   const autoReply = c.auto && state === 'needs_you' && !action && Boolean(session && session.reply && session.reply.text);
   if (replied || autoReply || (flag === 'stalled' && session.reply && session.reply.text)) kind = 'reply';
   if (flag === 'interrupted') kind = 'resume';
+  if (continueOf(session) && state === 'needs_you') kind = 'continue';
   const shownReply = replied || (kind === 'reply' ? session.reply : null);
   const options = action && action.options && !tabAsks ? action.options : [];
   const audible = options.some((o) => o.audio);
@@ -216,6 +220,7 @@ function cardData({ key, node, session, card }, live, ui, now, thumbs = null) {
   const canMessage = Boolean(session) && !asks && !['question', 'approve', 'reply'].includes(kind);
   const playing = ui.playing && ui.playing.key === key ? ui.playing.id : null;
   const headline =
+    (kind === 'continue' && session.interrupted.text) ||
     (flag === 'stalled' && `Parada há ${Math.max(3, Math.round((now - idleSince(c, session)) / 60000))} min, mas o cartão dizia que estava trabalhando.`) ||
     (flag === 'interrupted' && (!session ? 'A aba fechou no meio do trabalho.' : session.hibernated ? 'A aba hibernou no meio do trabalho.' : 'A sessão encerrou no meio do trabalho.')) ||
     (tabAsks && waitOf(session)) ||
@@ -229,6 +234,7 @@ function cardData({ key, node, session, card }, live, ui, now, thumbs = null) {
   const menu = [
     Boolean(card) && state !== 'done' && !String(key).startsWith('@') && { action: `dismiss:${key}`, label: 'dispensar: sai das colunas', icon: 'check' },
     Boolean(session && session.hibernated) && { action: `wake:${key}`, label: 'acordar a aba', icon: 'play' },
+    kind === 'continue' && { action: `nocontinue:${key}`, label: 'não continuar: sai de esperam você', icon: 'check' },
     !session && !node.free && !String(key).startsWith('@') && { action: `resume:${key}`, label: 'retomar a conversa', icon: 'play' },
   ].filter(Boolean);
   const lastTurn = session && session.reply ? session.reply.at : null;
@@ -333,6 +339,7 @@ function cardData({ key, node, session, card }, live, ui, now, thumbs = null) {
       expandAnswer: `expand:answer:${key}`,
       expandMessage: `expand:message:${key}`,
       resume: session ? `focus:${session.id}` : `resume:${key}`,
+      continue: `continue:${key}`,
       go: session ? `focus:${session.id}` : node.free || String(key).startsWith('@') ? '' : `resume:${key}`,
       close: `close:${key}`,
     },
