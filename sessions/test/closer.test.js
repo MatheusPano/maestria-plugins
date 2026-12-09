@@ -4,7 +4,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Links } = require('../lib/links');
 const closer = require('../lib/closer');
-const history = require('../lib/history');
 
 function setup() {
   const l = new Links({}, () => 0);
@@ -55,7 +54,7 @@ test('fecha só a aba do done armado para a conversa dela, parada, fora do turno
 test('qualquer fechamento registrado desarma o done; os cartões de antes armam só com a aba aberta agora', () => {
   const { l, kid, s } = setup();
   const k = kid('w', done);
-  history.record(l, { key: k, session: s('w'), by: 'você, na aba' });
+  closer.disarm(l, k);
   assert.equal(l.nodes[k].card.closeFor, null);
   assert.deepEqual(closer.due(l, [s('w')]), [], 'a conversa retomada não fecha de novo');
 
@@ -73,6 +72,6 @@ test('qualquer fechamento registrado desarma o done; os cartões de antes armam 
 test('a notificação de uma rodada é uma só', () => {
   assert.deepEqual(closer.notice([{ name: 'a', what: 'PR #1 mergeado' }]), { title: 'Sessão terminada fechada', body: 'a: PR #1 mergeado' });
   const many = 'abcdefg'.split('').map((name) => ({ name, what: '' }));
-  assert.deepEqual(closer.notice(many), { title: '7 sessões terminadas fechadas', body: 'a, b, c, d, e e mais 2. Estão no histórico do painel.' });
-  assert.equal(closer.notice(many.slice(0, 2)).body, 'a, b. Estão no histórico do painel.');
+  assert.deepEqual(closer.notice(many), { title: '7 sessões terminadas fechadas', body: 'a, b, c, d, e e mais 2. Estão nos relatórios do painel.' });
+  assert.equal(closer.notice(many.slice(0, 2)).body, 'a, b. Estão nos relatórios do painel.');
 });

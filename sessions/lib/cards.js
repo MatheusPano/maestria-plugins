@@ -1,5 +1,5 @@
 'use strict';
-// Os dados do quadro do gerente (esperam você, rodando agora, terminaram hoje); o desenho é ui/panel.rfwtxt.
+// The board's data (waiting on you, running now; what ended is in lib/report-view.js); the drawing is ui/panel.rfwtxt.
 
 const { colorOf, bare, isOpen } = require('./links');
 const { compact } = require('./usage');
@@ -10,7 +10,6 @@ const PROMPT = new Set(['waitingPermission', 'waitingAnswer']);
 const COLUMNS = [
   { state: 'needs_you', title: 'Esperam você', tone: 'red', empty: 'Ninguém esperando você.' },
   { state: 'working', title: 'Rodando agora', tone: 'accent', empty: 'Nenhuma sessão rodando.' },
-  { state: 'done', title: 'Terminaram hoje', tone: 'green', empty: 'Nada terminado hoje ainda.' },
 ];
 
 const taskOf = (s) => {
@@ -108,7 +107,6 @@ function ago(ms, now) {
   if (min < 48 * 60) return `há ${Math.floor(min / 60)} h`;
   return `há ${Math.floor(min / 1440)} d`;
 }
-const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 const liveOf = (sessions) => new Map(sessions.filter(isOpen).map((s) => [s.id, s]));
 const ALL = '*';
 const FREE = 0xff8b8b8b;
@@ -120,7 +118,7 @@ const ANSWER_HINTS = { wait: 'responda aqui: vai para a aba quando ela sair da p
 /** "1.2M tokens/h · contexto 80k"; an idle tab shows only its context. */
 const tokensOf = (u) => (!u ? '' : [u.perHour ? `${compact(u.perHour)} tokens/h` : '', u.context ? `contexto ${compact(u.context)}` : ''].filter(Boolean).join(' · '));
 
-const UI = () => ({ picked: {}, rejecting: {}, clears: {}, open: {}, writing: {}, playing: null, expanded: null, staleMs: 0, showStale: false });
+const UI = () => ({ picked: {}, rejecting: {}, clears: {}, open: {}, writing: {}, playing: null, expanded: null, staleMs: 0, showStale: false, showRested: false });
 
 /** Tira o "TASK#123" do começo do título: ele já vai na coluna do número. */
 function split(title, task) {
@@ -229,7 +227,7 @@ function cardData({ key, node, session, card }, live, ui, now, thumbs = null) {
     (kind === 'wait' ? waitOf(session) : '') ||
     (!card && session ? firstLine((session.reply && session.reply.text) || (session.activity && session.activity.lastMessage)) : '');
   const menu = [
-    Boolean(card) && state !== 'done' && !String(key).startsWith('@') && { action: `dismiss:${key}`, label: 'dispensar: vai para Terminaram hoje', icon: 'check' },
+    Boolean(card) && state !== 'done' && !String(key).startsWith('@') && { action: `dismiss:${key}`, label: 'dispensar: sai das colunas', icon: 'check' },
     Boolean(session && session.hibernated) && { action: `wake:${key}`, label: 'acordar a aba', icon: 'play' },
     !session && !node.free && !String(key).startsWith('@') && { action: `resume:${key}`, label: 'retomar a conversa', icon: 'play' },
   ].filter(Boolean);
@@ -394,8 +392,8 @@ function board(links, key, sessions, ui = {}, now = Date.now()) {
         data.sinceMs = (card && (card.state === 'done' ? card.doneAt : card.since)) || (card && card.at) || 0;
         return data;
       });
-  const old = all.filter((c) => c.state === 'done' && c.sinceMs && !sameDay(c.sinceMs, now));
-  const cards = all.filter((c) => u.showOld || !old.includes(c)).sort(order);
+  const cards = all.filter((c) => c.state !== 'done').sort(order);
+  const rested = all.filter((c) => c.state === 'done' && !c.closed).sort(order);
   const me = live.get(manager.tabId);
   const name = bare(manager.name);
   const editor = editorOf(u.expanded, key, all, Boolean(me), name, u);
@@ -419,18 +417,21 @@ function board(links, key, sessions, ui = {}, now = Date.now()) {
     cols: COLUMNS.map((col) => {
       const list = cards.filter((c) => c.state === col.state && !c.stale);
       const stale = cards.filter((c) => c.state === col.state && c.stale);
+      const rests = col.state === 'needs_you' ? rested : [];
       return {
         ...col,
         count: String(list.length),
         cards: list,
-        isEmpty: list.length === 0 && stale.length === 0,
+        isEmpty: list.length === 0 && stale.length === 0 && rests.length === 0,
         stale: !stale.length ? '' : u.showStale ? 'esconder as paradas' : `${stale.length} ${stale.length === 1 ? 'parada' : 'paradas'} há mais de ${hours(u.staleMs)}`,
         staleAct: 'stale',
         staleCards: u.showStale ? stale : [],
+        rested: !rests.length ? '' : u.showRested ? 'esconder as sem pendência' : `${rests.length} ${rests.length === 1 ? 'aberta' : 'abertas'} sem pendência`,
+        restedAct: 'rested',
+        restedCards: u.showRested ? rests : [],
       };
     }),
-    older: !old.length ? '' : u.showOld ? 'esconder os de antes de hoje' : `ontem e antes · ${old.length}`,
-    olderAct: 'older',
+    rested,
   };
 }
 

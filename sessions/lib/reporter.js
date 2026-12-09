@@ -10,6 +10,9 @@ const FACTS_EVERY = 60 * 1000;
 /** A conversation this process never saw alive must stay missing this long: right after a start the tab list can still be filling. */
 const UNSEEN_MISSING = 60 * 1000;
 const CLOSED = new Set(['done', 'closed', 'stopped']);
+/** Hooks that only a conversation running again sends; any other hook of an ended one is a straggler. */
+const RESUMING = new Set(['SessionStart', 'UserPromptSubmit']);
+const ENDED_TAB_DAYS = 30;
 
 function identity(links, tabId) {
   const key = tabId ? links.byTab(tabId) : null;
@@ -38,6 +41,8 @@ class Reporter {
     this.dying = new Set();
     this.endedTabs = new Set();
     this.ended = new Set();
+    this.tabs = new Set();
+    this.goneTabs = new Set();
     this.factsAt = new Map();
     this.savedAt = 0;
     this.dirty = false;
@@ -147,7 +152,7 @@ class Reporter {
     const sessionId = p.session_id || (session && session.sessionId);
     if (!sessionId) return;
     let d = this.drafts[sessionId];
-    if (!d && name === 'SessionEnd') return;
+    if (!d && (name === 'SessionEnd' || (this.ended.has(sessionId) && !RESUMING.has(name)))) return;
     const created = !d;
     if (!d) d = this.open(session, sessionId, { resumed: true });
     else if (session) this.sync(d, session);
@@ -170,6 +175,7 @@ class Reporter {
     const ended = [];
     const now = this.now();
     const bySid = new Map(sessions.filter((s) => s.kind === 'claude' && s.sessionId).map((s) => [s.sessionId, s]));
+    const tabs = new Set(sessions.filter((s) => s.kind === 'claude').map((s) => s.id));
     for (const [sessionId, s] of bySid) {
       const alive = !s.hibernated && !s.exited;
       let d = this.drafts[sessionId];
@@ -196,18 +202,35 @@ class Reporter {
       if (bySid.has(d.sessionId)) continue;
       const first = this.missing.get(d.sessionId);
       if (first === undefined) this.missing.set(d.sessionId, now);
-      else if (this.seen.has(d.sessionId) || now - first >= UNSEEN_MISSING) ended.push(this.endOf(d, now, true));
+      else if (this.seen.has(d.sessionId) || now - first >= UNSEEN_MISSING) ended.push(this.endOf(d, now, true, !tabs.has(d.tabId)));
     }
+    ended.push(...this.lostTabs(tabs, ended));
     if (this.dirty || now - this.savedAt > SAVE_EVERY) this.save();
     return ended.filter(Boolean);
   }
 
+  /** Tabs this run listed that are gone for two reads with no draft to end (their conversation already has a line): closed all the same. */
+  lostTabs(tabs, ended) {
+    const done = new Set(ended.map((e) => e.line && e.line.tabId));
+    const out = [];
+    for (const id of this.goneTabs) {
+      if (tabs.has(id)) continue;
+      if (!done.has(id) && !this.endedTabs.has(id)) {
+        this.endedTabs.add(id);
+        out.push({ line: null, closed: true, key: this.links().byTab(id) });
+      }
+    }
+    this.goneTabs = new Set([...this.tabs].filter((id) => !tabs.has(id) && !this.endedTabs.has(id) && !done.has(id)));
+    this.tabs = tabs;
+    return out;
+  }
+
   /** The end of a conversation whose tab left the list ([vanished]) or whose process exited; a tab this run listed and then lost was closed. */
-  endOf(d, now, vanished) {
+  endOf(d, now, vanished, tabGone = vanished) {
     this.missing.delete(d.sessionId);
     this.dying.delete(d.sessionId);
     const byUser = reports.CLEAN_END.has(d.endReason) || (vanished && this.seen.has(d.sessionId));
-    if (byUser) return { line: this.finish(d, { outcome: reports.closedOutcome(d), end: now, by: 'você, na aba' }), closed: true, key: d.key };
+    if (byUser) return { line: this.finish(d, { outcome: reports.closedOutcome(d), end: now, by: 'você, na aba' }), closed: tabGone, key: d.key };
     return { line: this.finish(d, { ...reports.deathOf(d, this.btime()), end: Math.max(d.seenAt || 0, d.lastEventAt || 0) || now }), closed: false, key: d.key };
   }
 
@@ -217,6 +240,13 @@ class Reporter {
     const key = session.id ? links.byTab(session.id) : null;
     const node = key ? links.nodes[key] : null;
     const sessionId = session.sessionId || (node && node.sessionId) || null;
+    if (sessionId && !this.drafts[sessionId]) {
+      const last = this.store.last(sessionId);
+      if (last && last.line.outcome !== 'legacy') {
+        if (session.id) this.endedTabs.add(session.id);
+        return { line: last.line, was: null, existing: true };
+      }
+    }
     const was = sessionId && this.drafts[sessionId] ? JSON.parse(JSON.stringify(this.drafts[sessionId])) : null;
     const d = (sessionId && this.drafts[sessionId]) || reports.draftOf({ sessionId }, startOf(session, this.now()));
     this.sync(d, { ...session, title: session.title || (node && node.name), cwd: session.cwd || (node && node.cwd) });
@@ -231,7 +261,8 @@ class Reporter {
     return { line, was };
   }
 
-  undo({ line, was }) {
+  undo({ line, was, existing }) {
+    if (existing) return;
     this.store.remove(line);
     if (line.sessionId) this.ended.delete(line.sessionId);
     if (line.tabId) this.endedTabs.delete(line.tabId);
@@ -306,12 +337,12 @@ class Reporter {
     if (updated) this.changed();
   }
 
-  /** True when a report line closed the tab [tabId] today or yesterday (this run or an earlier one). */
+  /** True when the tab [tabId] closed in this run or a report line of the last 30 days ended it. */
   endedTab(tabId) {
     if (!tabId) return false;
     if (this.endedTabs.has(tabId)) return true;
-    const today = reports.dayOf(this.now());
-    return [today, reports.shiftDay(today, -1)].some((day) => this.store.readDay(day).some((l) => l.tabId === tabId));
+    const since = reports.shiftDay(reports.dayOf(this.now()), -ENDED_TAB_DAYS);
+    return this.store.days().filter((day) => day >= since).some((day) => this.store.readDay(day).some((l) => l.tabId === tabId));
   }
 
   todayCount() {

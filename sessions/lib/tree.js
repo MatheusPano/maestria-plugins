@@ -2,7 +2,6 @@
 // A aba da lateral: cada gerente com as sessões dele embaixo, quem precisa de você primeiro, e as prontas dobradas.
 
 const { colorOf, bare, isOpen } = require('./links');
-const history = require('./history');
 const cleanup = require('./cleanup');
 const { hours, stateOf, staleOf, flagOf, liveOf, waitOf, repliedOf, plain, behindOf, behind } = require('./cards');
 const manager = require('./manager');
@@ -37,6 +36,9 @@ function managersMenu(links, except) {
   }];
 }
 
+/** The tab's status in words; a hibernated tab reports "ended" but its conversation is only asleep. */
+const statusText = (s) => (!s ? '' : s.hibernated ? 'Hibernada' : s.statusLabel || s.status || '');
+
 /** O que a linha diz embaixo do nome: o pedido do cartão, o que está fazendo, ou o status. */
 function subtitleOf(st, card, session) {
   const act = (session && session.activity) || {};
@@ -48,8 +50,8 @@ function subtitleOf(st, card, session) {
   if (st === 'needs_you' && card && card.state === 'needs_you') return card.headline || (card.action && card.action.text) || waitOf(session);
   if (st === 'needs_you') return waitOf(session);
   if (st === 'working' && behindOf(session)) return behind(session);
-  if (st === 'working') return act.lastTool || (card && card.headline) || act.lastPrompt || (session && session.statusLabel) || '';
-  return (card && card.headline) || (session && session.statusLabel) || '';
+  if (st === 'working') return act.lastTool || (card && card.headline) || act.lastPrompt || statusText(session);
+  return (card && card.headline) || statusText(session);
 }
 
 /** The state a row counts as: a session waiting on you for longer than [staleMs] is "stale". */
@@ -84,7 +86,7 @@ function managerItem(links, key, live, depth, staleMs, now) {
     : manager.menu(key, { open: Boolean(session), panel: true });
   return {
     title: bare(session ? session.title : node.name) || node.name,
-    subtitle: session ? parts.join(' · ') || session.statusLabel || session.status || '' : ['fechada', ...parts].join(' · '),
+    subtitle: session ? parts.join(' · ') || statusText(session) : ['fechada', ...parts].join(' · '),
     subtitleTone: n.needs_you ? 'red' : undefined,
     avatar: { plain: true, icon: 'dot', color: color.hex, size: 18 },
     strong: true,
@@ -189,7 +191,7 @@ function rows(links, sessions, ui = {}, now = Date.now()) {
 function looseItem(links, s) {
   return {
     title: s.title || s.id,
-    subtitle: s.statusLabel || s.status || '',
+    subtitle: statusText(s),
     icon: 'dot',
     status: STATUS_TONE[s.status] || 'faint',
     action: `focus:${s.id}`,
@@ -223,12 +225,11 @@ function sidebar(links, sessions, ui = {}, now = Date.now()) {
   }
   if (ui.parked) {
     blocks.push({ type: 'section', text: 'paradas' });
-    blocks.push({ type: 'list', flat: true, items: [{ title: cleanup.sidebarLine(ui.parked), subtitle: 'fechar e guardar no histórico', icon: 'clean', tone: 'faint', action: 'cleanup' }] });
+    blocks.push({ type: 'list', flat: true, items: [{ title: cleanup.sidebarLine(ui.parked), subtitle: 'fechar e guardar nos relatórios', icon: 'clean', tone: 'faint', action: 'cleanup' }] });
   }
-  if (links.history.length) {
-    blocks.push({ type: 'section', text: 'histórico' });
-    blocks.push({ type: 'list', flat: true, items: [{ title: history.summary(links, now), icon: 'clock', tone: 'faint', action: 'history:today:show' }] });
-  }
+  blocks.push({ type: 'section', text: 'relatórios' });
+  const ended = ui.reportsToday || 0;
+  blocks.push({ type: 'list', flat: true, items: [{ title: ended ? `${ended} ${ended === 1 ? 'conversa terminou' : 'conversas terminaram'} hoje` : 'nenhuma conversa terminou hoje', icon: 'report', tone: 'faint', action: 'reports:today:show' }] });
   return { blocks, badge: waiting ? String(waiting) : '' };
 }
 

@@ -71,7 +71,7 @@ function facts({ exec, fetcher = fetchJson, wiboor = () => readWiboor(wiboorConf
     const auth = wiboor();
     if (!auth) return null;
     const [type, number] = ref.split('#');
-    const j = await fetcher(`${auth.base}/tasks?search=${encodeURIComponent(number)}`, { [auth.header]: auth.value });
+    const j = await fetcher(`${auth.base}/tasks?search=${encodeURIComponent(number)}&count=50`, { [auth.header]: auth.value });
     const list = Array.isArray(j) ? j : (j && j.data) || [];
     const hit = list.find((t) => String(t.taskNumber) === number && (!t.type || String(t.type).toUpperCase() === type));
     return hit ? String(hit.status || '').toUpperCase() || null : null;

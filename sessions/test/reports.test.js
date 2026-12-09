@@ -219,7 +219,7 @@ test('without a reboot, a process that died shows as interrupted mid-turn or as 
   const list = [s('mid', { exited: true, status: 'ended' }), s('calm', { exited: true, status: 'ended' }), s('quit', { exited: true, status: 'ended' })];
   assert.deepEqual(b.observe(list), [], 'one read is not enough');
   const ended = b.observe(list);
-  assert.deepEqual(ended.map((e) => [e.line.sessionId, e.line.outcome, e.closed]).sort(), [['calm', 'crash', false], ['mid', 'interrupted', false], ['quit', 'closed', true]]);
+  assert.deepEqual(ended.map((e) => [e.line.sessionId, e.line.outcome, e.closed]).sort(), [['calm', 'crash', false], ['mid', 'interrupted', false], ['quit', 'closed', false]]);
   assert.deepEqual(b.observe(list), [], 'a tab missing for less than a minute in a run that never saw it is not ended');
   now.add(MIN);
   assert.deepEqual(b.observe(list).map((e) => [e.line.sessionId, e.line.outcome]), [['gone', 'crash']]);
@@ -267,6 +267,7 @@ test('the history of links.json moves into the day files once, with the outcome 
   const r = reporter(dir, { now, links });
   assert.equal(r.migrate(), true);
   assert.deepEqual(links.history, []);
+  assert.equal('history' in links.toJSON(), false);
   assert.equal(r.migrate(), false, 'only once');
   const a = r.store.readDay('2026-12-08')[0];
   assert.deepEqual([a.outcome, a.manager, a.mark, a.task, a.note, a.prs[0].state], ['done', 'tarefas', '▲', 'TASK#1', 'PR #2 mergeado. feito', null]);
@@ -321,7 +322,7 @@ test('facts: commits of the branch since the start with the unpushed ones, PR st
       return exec(cmd, args);
     },
     fetcher: async (url, headers) => {
-      assert.deepEqual([url, headers], ['https://w/v1/tasks?search=96435', { Authorization: 'Bearer k' }]);
+      assert.deepEqual([url, headers], ['https://w/v1/tasks?search=96435&count=50', { Authorization: 'Bearer k' }]);
       return { data: [{ taskNumber: 964350, type: 'TASK', status: 'FINISHED' }, { taskNumber: 96435, type: 'TASK', status: 'STARTED' }] };
     },
     wiboor: () => ({ base: 'https://w/v1', header: 'Authorization', value: 'Bearer k' }),
@@ -395,4 +396,72 @@ test('the token total reads a transcript once even when asked twice at the same 
   assert.deepEqual(await Promise.all([total('s'), total('s')]), [63, 63]);
   fs.appendFileSync(file, `${row('m4', 40)}\n`);
   assert.equal(await total('s'), 104);
+});
+
+test('the sidebar never calls a hibernated tab "encerrada" and links today\'s reports', () => {
+  const { sidebar } = require('../lib/tree');
+  const links = new Links({}, () => 1);
+  const g = links.add({ tabId: 'g', name: 'g', manager: true });
+  links.add({ tabId: 'w', parent: g, name: 'w' });
+  const sessions = [
+    { id: 'g', kind: 'claude', title: 'g', status: 'idle', statusLabel: 'Ocioso' },
+    { id: 'w', kind: 'claude', title: 'w', status: 'ended', statusLabel: 'Encerrada', hibernated: true },
+    { id: 'x', kind: 'claude', title: 'solta', status: 'ended', statusLabel: 'Encerrada', hibernated: true },
+  ];
+  const { blocks } = sidebar(links, sessions, { reportsToday: 3 }, at(9, 10, 0));
+  const items = blocks.flatMap((b) => b.items || []);
+  assert.equal(items.some((i) => /Encerrada/.test(i.subtitle || '')), false);
+  assert.ok(items.some((i) => i.title === 'solta' && i.subtitle === 'Hibernada'));
+  assert.ok(items.some((i) => i.title === '3 conversas terminaram hoje' && i.action === 'reports:today:show'));
+});
+
+test('a /clear ends the old conversation without saying the tab closed; a straggler hook does not bring it back', () => {
+  const now = clock(at(6, 10, 0));
+  const r = reporter(tmp(), { now });
+  const tab = (sessionId) => ({ id: 't', kind: 'claude', title: 'x', sessionId, status: 'idle' });
+  r.observe([tab('old')]);
+  r.hook('SessionEnd', { session_id: 'old', reason: 'clear' }, tab('old'));
+  r.observe([tab('new')]);
+  const [e] = r.observe([tab('new')]);
+  assert.deepEqual([e.line.sessionId, e.line.outcome, e.closed], ['old', 'closed', false]);
+  r.hook('Notification', { session_id: 'old', message: 'x' }, null);
+  assert.equal(r.drafts.old, undefined);
+  assert.equal(r.store.last('old').line.resumedAt.length, 0);
+});
+
+test('closing a tab whose conversation already has a line writes no second one; a tab without a draft that goes is still closed', () => {
+  const now = clock(at(6, 10, 0));
+  const r = reporter(tmp(), { now });
+  const dead = { id: 'd', kind: 'claude', title: 'x', sessionId: 'a', status: 'ended', exited: true };
+  r.observe([{ ...dead, exited: false, status: 'idle' }]);
+  r.observe([dead]);
+  assert.equal(r.observe([dead])[0].line.outcome, 'crash');
+  const h = r.close(dead, 'você, na limpeza');
+  r.undo(h);
+  assert.equal(r.store.readDay('2026-12-06').length, 1);
+  const other = { id: 'o', kind: 'shell' };
+  r.observe([other]);
+  assert.deepEqual(r.observe([other]), [], 'the closed tab was already ended');
+  const sleeper = { id: 'h', kind: 'claude', title: 'y', sessionId: 'b', status: 'ended', hibernated: true };
+  r.store.add(reports.lineOf({ sessionId: 'b' }, { end: at(5, 9, 0), outcome: 'reboot' }));
+  r.observe([other, sleeper]);
+  r.observe([other]);
+  assert.deepEqual(r.observe([other]), [{ line: null, closed: true, key: null }]);
+  assert.equal(r.endedTab('h'), true);
+});
+
+test('a day file that cannot be written is reported and does not stop the end of the conversation', () => {
+  const errors = [];
+  const dir = tmp();
+  const store = new ReportStore(dir, (e) => errors.push(e.message));
+  fs.chmodSync(dir, 0o500);
+  try {
+    const now = clock(at(6, 10, 0));
+    const r = new Reporter({ store, links: () => new Links({}, now), now });
+    const { line } = r.close({ id: 't', kind: 'claude', title: 'x', sessionId: 'a' }, 'você, no painel');
+    assert.equal(store.readDay('2026-12-06')[0].id, line.id);
+    assert.ok(errors.length > 0);
+  } finally {
+    fs.chmodSync(dir, 0o700);
+  }
 });

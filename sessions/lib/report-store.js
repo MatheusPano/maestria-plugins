@@ -16,8 +16,10 @@ function writeAtomic(file, text) {
 }
 
 class ReportStore {
-  constructor(dir) {
+  /** [onError](error) hears a failed write; the line stays in memory and the next write of that day carries it. */
+  constructor(dir, onError = () => {}) {
     this.dir = dir;
+    this.onError = onError;
     this.cache = new Map();
     this.index = null;
   }
@@ -36,8 +38,12 @@ class ReportStore {
   writeDay(day, lines) {
     const sorted = [...lines].sort((a, b) => b.end - a.end);
     this.cache.set(day, sorted);
-    writeAtomic(path.join(this.dir, `${day}.json`), JSON.stringify({ day, lines: sorted }, null, 1));
-    writeAtomic(path.join(this.dir, `${day}.md`), render(day, sorted));
+    try {
+      writeAtomic(path.join(this.dir, `${day}.json`), JSON.stringify({ day, lines: sorted }, null, 1));
+      writeAtomic(path.join(this.dir, `${day}.md`), render(day, sorted));
+    } catch (e) {
+      this.onError(e);
+    }
   }
 
   /** The days that have a report, newest first. */

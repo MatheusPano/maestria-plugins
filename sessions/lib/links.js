@@ -25,8 +25,6 @@ const PREFIX = new RegExp(`^(?:(?:${[...COLORS.map((c) => c.mark), ...LEGACY].jo
 const FORGET_MS = 3 * 24 * 3600 * 1000;
 const DONE_FORGET_MS = 24 * 3600 * 1000;
 const SEEN_MS = 3600 * 1000;
-const HISTORY_MS = 30 * 24 * 3600 * 1000;
-const HISTORY_MAX = 500;
 const FORMER_TABS = 5;
 
 const colorOf = (id) => BY_ID.get(id) || COLORS[0];
@@ -41,8 +39,9 @@ class Links {
     this.history = Array.isArray(data.history) ? data.history : [];
   }
 
+  /** [history] is only the closed tabs of before the reports, until the reports take them in. */
   toJSON() {
-    return { nodes: this.nodes, seq: this.seq, history: this.history };
+    return { nodes: this.nodes, seq: this.seq, ...(this.history.length ? { history: this.history } : {}) };
   }
 
   byTab(tabId) {
@@ -128,19 +127,7 @@ class Links {
         changed = true;
       }
     }
-    const kept = this.history.filter((h) => this.now() - (h.at || 0) <= HISTORY_MS);
-    if (kept.length !== this.history.length) {
-      this.history = kept;
-      changed = true;
-    }
     return changed;
-  }
-
-  /** Guarda no histórico uma aba que fechou; a mais antiga sai quando passa do limite. */
-  remember(entry) {
-    this.history.unshift({ id: `h${++this.seq}`, ...entry });
-    this.history.length = Math.min(this.history.length, HISTORY_MAX);
-    return this.history[0];
   }
 
   /** As abas vivas cujo título perdeu a marca da cor (ou a dupla, de gerente); um título que é só a pasta volta ao nome do nó. */
@@ -216,4 +203,4 @@ class Links {
   }
 }
 
-module.exports = { Links, HISTORY_MS, COLORS, colorOf, bare, tinted, isOpen };
+module.exports = { Links, COLORS, colorOf, bare, tinted, isOpen };

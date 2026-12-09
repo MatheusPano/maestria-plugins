@@ -42,7 +42,7 @@ function choices(links, key, p) {
       {
         value: 'close',
         label: `fechar ${name} e ${theSessions(sessions)} dele`,
-        detail: `as paradas vão para o histórico, com retomar, mesmo com cartão esperando você${busy ? `; ${count(busy, 'rodando ou com pergunta na aba fica aberta', 'rodando ou com pergunta na aba ficam abertas')}, fora da árvore` : ''}`,
+        detail: `as paradas vão para os relatórios, com retomar, mesmo com cartão esperando você${busy ? `; ${count(busy, 'rodando ou com pergunta na aba fica aberta', 'rodando ou com pergunta na aba ficam abertas')}, fora da árvore` : ''}`,
       },
       { value: 'release', label: `soltar ${theSessions(sessions)} da árvore e tirar o gerente`, detail: 'as abas continuam abertas, sem a cor e sem gerente' },
       { value: 'cancel', label: 'cancelar' },
