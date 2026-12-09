@@ -9,7 +9,7 @@ const { Revival, CONTINUE, continueText } = require('../lib/revive');
 const { ReportStore } = require('../lib/report-store');
 const { Reporter } = require('../lib/reporter');
 const { Links } = require('../lib/links');
-const { cardData, liveOf } = require('../lib/cards');
+const { cardData } = require('../lib/cards');
 const { sidebar } = require('../lib/tree');
 
 const at = (d, h, m = 0) => new Date(2026, 11, d, h, m).getTime();
@@ -124,12 +124,10 @@ test('a parked restored tab says why it stopped, and the one cut mid-turn asks t
 test('the card of a conversation cut mid-turn waits on you with one click to continue', () => {
   const r = new Revival({ request: async () => {}, list: async () => [], midTurn: () => true });
   const [s] = r.mark([parked('busy', { hibernated: false, status: 'ready', statusLabel: 'Pronto' })]);
-  const ui = { picked: {}, rejecting: {}, clears: {}, open: {}, writing: {}, staleMs: 0 };
-  const c = cardData({ key: `@${s.id}`, node: { name: 'busy', tabId: s.id, free: true }, session: s, card: null }, liveOf([s]), ui, BOOT + MIN);
-  assert.equal(c.state, 'needs_you');
-  assert.equal(c.kind, 'continue');
-  assert.equal(c.headline, continueText(s.restored));
-  assert.equal(c.badge, 'interrompida');
+  const ui = { clears: {}, writing: {}, staleMs: 0 };
+  const c = cardData({ key: `@${s.id}`, node: { name: 'busy', tabId: s.id, free: true }, session: s }, ui, BOOT + MIN);
+  assert.deepEqual([c.state, c.reasonCode, c.reason, c.badge, c.red], ['yours', 'continue', continueText(s.restored), 'Sua vez', true]);
+  assert.equal(c.canContinue, true);
   assert.equal(c.acts.continue, `continue:@${s.id}`);
   assert.equal(CONTINUE, 'continue de onde parou');
 });
@@ -176,19 +174,18 @@ test('the draft of a restored tab becomes the line of its death: a reboot at the
   assert.doesNotMatch(md, /encerrada/i);
 });
 
-test('"não continuar" or a dismissed card takes the cut conversation out of "Esperam você"', () => {
+test('"não continuar" takes the cut conversation out of the continue reason', () => {
   const r = new Revival({ request: async () => {}, list: async () => [], midTurn: () => true });
   const raw = parked('busy', { hibernated: false, status: 'ready', statusLabel: 'Pronto' });
-  const ui = { picked: {}, rejecting: {}, clears: {}, open: {}, writing: {}, staleMs: 0 };
+  const ui = { clears: {}, writing: {}, staleMs: 0 };
   const node = { name: 'busy', tabId: raw.id };
   const [s] = r.mark([raw]);
-  const card = { state: 'working', dismissed: true, at: BOOT };
-  assert.notEqual(cardData({ key: 'k1', node, session: s, card }, liveOf([s]), ui, BOOT + MIN).state, 'needs_you');
-  const open = cardData({ key: 'k1', node, session: s, card: null }, liveOf([s]), ui, BOOT + MIN);
+  const open = cardData({ key: 'k1', node, session: s }, ui, BOOT + MIN);
   assert.ok(open.menu.some((m) => m.action === 'nocontinue:k1'));
   r.drop(raw.id);
   const [after] = r.mark([raw]);
   assert.equal(after.interrupted, undefined);
+  assert.equal(cardData({ key: 'k1', node, session: after }, ui, BOOT + MIN).reasonCode, 'turn');
 });
 
 test('a restored tab that wakes and hibernates again before any prompt is not a second death', () => {

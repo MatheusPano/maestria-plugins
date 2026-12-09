@@ -4,6 +4,7 @@
 const { bare, colorOf } = require('./links');
 const { taskOf } = require('./cards');
 const reports = require('./reports');
+const { linksIn } = require('./replies');
 
 const SAVE_EVERY = 60 * 1000;
 const FACTS_EVERY = 60 * 1000;
@@ -22,6 +23,9 @@ function identity(links, tabId) {
   const top = links.nodes[root];
   return { key, root, manager: top ? bare(top.name) : '', mark: colorOf(node.color).mark, color: node.color, isManager: Boolean(node.manager), inTree: Boolean(node.parent || node.manager) };
 }
+
+/** What the board shows from the facts: a change repaints it. */
+const factsKey = (d) => JSON.stringify([d.prs.map((p) => [p.state, p.ci]), d.task && d.task.state, d.commits && d.commits.hashes.length]);
 
 const startOf = (s, now) => {
   const at = Date.parse(s && s.startedAt);
@@ -161,7 +165,7 @@ class Reporter {
     let persist = reports.applyHook(d, name, p, this.now()) || created;
     if (name === 'Stop' || name === 'StopFailure') {
       persist = this.takeReply(d, this.readReply(sessionId, d.cwd)) || persist;
-      if (p.last_assistant_message) persist = this.takeReply(d, { text: p.last_assistant_message, at: this.now() }) || persist;
+      if (p.last_assistant_message) persist = this.takeReply(d, { text: p.last_assistant_message, at: this.now(), links: linksIn([], p.last_assistant_message) }) || persist;
       this.refreshFacts(d);
     }
     if (persist || this.now() - this.savedAt > SAVE_EVERY) this.save();
@@ -323,7 +327,7 @@ class Reporter {
         task ? this.facts.task(task) : null,
       ]);
       if (commits) out.commits = commits;
-      out.prs = (x.prs || []).map((p, i) => ({ ...p, state: prStates[i] || p.state || null }));
+      out.prs = (x.prs || []).map((p, i) => (prStates[i] ? { ...p, state: prStates[i].state, ci: prStates[i].ci } : { ...p, state: p.state || null }));
       if (taskState) out.taskState = taskState;
     }
     if (x.sessionId) {
@@ -333,21 +337,39 @@ class Reporter {
     return out;
   }
 
-  /** Brings the facts of the live draft up to date, at most once a minute per conversation. */
+  /** Brings the facts of the live draft up to date, at most once a minute per conversation unless it cited a new PR; a new PR or task state repaints. */
   refreshFacts(d) {
-    if (this.now() - (this.factsAt.get(d.sessionId) || 0) < FACTS_EVERY) return;
-    this.factsAt.set(d.sessionId, this.now());
-    this.gather(d)
+    const was = this.factsAt.get(d.sessionId);
+    if (was && this.now() - was.at < FACTS_EVERY && was.prs === d.prs.length) return null;
+    this.factsAt.set(d.sessionId, { at: this.now(), prs: d.prs.length });
+    return this.gather(d)
       .then((f) => {
         const live = this.drafts[d.sessionId];
         if (!live) return;
+        const before = factsKey(live);
         if (f.commits) live.commits = f.commits;
-        if (f.prs) live.prs = f.prs;
+        if (f.prs) live.prs = f.prs.concat(live.prs.slice(f.prs.length));
         if (f.taskState && live.task) live.task = { ...live.task, state: f.taskState };
         if (f.tokens) live.tokens = f.tokens;
         this.save();
+        if (factsKey(live) !== before) this.changed();
       })
       .catch((e) => this.log('reports: facts of', d.sessionId, e.message));
+  }
+
+  /** The facts of the conversations open in [sessions] that cite a PR or a task: gh and Wiboor are asked again (cached for 3 min). */
+  pollFacts(sessions) {
+    const out = [];
+    for (const s of sessions) {
+      const d = s.kind === 'claude' && s.sessionId && this.drafts[s.sessionId];
+      if (d && (d.prs.length || d.task)) out.push(this.refreshFacts(d));
+    }
+    return Promise.all(out.filter(Boolean));
+  }
+
+  /** The live draft of the conversation [sessionId]: what the board reads its state from. */
+  factsOf(sessionId) {
+    return (sessionId && this.drafts[sessionId]) || null;
   }
 
   /** The facts at the end, written into the line; a closed conversation's outcome follows them. */

@@ -10,6 +10,18 @@ const Module = require('module');
 const root = path.join(__dirname, '..');
 process.env.WIBOOR_CONFIG = path.join(os.tmpdir(), 'sessions-test-no-wiboor.json');
 
+/** A fake gh first in PATH: `gh pr view <url> --json ...` prints the state written for that url in GH_FAKE, else fails. */
+const fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-gh-'));
+const ghStates = path.join(fakeBin, 'states.json');
+fs.writeFileSync(ghStates, '{}');
+fs.writeFileSync(
+  path.join(fakeBin, 'gh'),
+  `#!${process.execPath}\nconst s = JSON.parse(require('fs').readFileSync(process.env.GH_FAKE, 'utf8'))[process.argv[4]];\nif (!s) process.exit(1);\nprocess.stdout.write(JSON.stringify({ state: s, mergedAt: null, statusCheckRollup: [] }));\n`,
+  { mode: 0o755 },
+);
+process.env.GH_FAKE = ghStates;
+process.env.PATH = `${fakeBin}${path.delimiter}${process.env.PATH}`;
+
 /** Every report line written under [dataDir], newest first. */
 const reportLines = (dataDir) => {
   const dir = path.join(dataDir, 'reports');
@@ -542,11 +554,11 @@ test('com a pergunta ainda aberta nos hooks, o aviso não é digitado nem quando
   }
 });
 
-test('o cabeçalho do cartão tem o botão "ir para a aba", que leva direto à sessão', async () => {
+test('the card buttons go to the tab, and a menu choice arrives as values.action', async () => {
   const lib = fs.readFileSync(path.join(root, 'ui', 'panel.rfwtxt'), 'utf8');
-  const head = lib.slice(lib.indexOf('widget TitleRow'), lib.indexOf('widget Gap'));
-  assert.match(head, /switch args\.c\.acts\.go \{\s*"": SizedBox\(\),\s*default: IconButton\(icon: "open", tooltip: args\.c\.goTip[^\n]*a: args\.c\.acts\.go/);
-  assert.match(head, /MenuButton\(icon: "more"[^\n]*menu: args\.c\.menu, onMenu: event "act" \{\}/);
+  const buttons = lib.slice(lib.indexOf('widget Buttons'), lib.indexOf('widget WriteBox'));
+  assert.match(buttons, /Btn\(label: "ir para a aba", icon: "terminal", act: args\.c\.acts\.go/);
+  assert.match(buttons, /MenuButton\(icon: "more"[^\n]*menu: args\.c\.menu, onMenu: event "act" \{\}/);
   const before = calls.length;
   handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: 'focus:w' } });
   await tick();
@@ -708,75 +720,48 @@ test('a closed tab goes to the reports: in the tab itself, from the panel (witho
   }
 });
 
-test('o cartão feito fecha a aba sozinho quando ela para, uma notificação por rodada; keepOpen e a aba retomada ficam', async () => {
+test('a conversation that concluded by fact closes its tab by itself, writes the report and notifies; nothing else closes', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
   handlers.req.initialize({ dataDir });
-  const read = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8'));
   const changed = async () => {
     handlers.note.event({ type: 'session.changed' });
     await new Promise((r) => setTimeout(r, 400));
   };
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-cwd-'));
-  const tabs = ['c1', 'c2', 'c3'].map((id) => ({ id, kind: 'claude', title: `TASK#${id.slice(1)} ${id}`, status: 'working', sessionId: `s-${id}`, cwd: home }));
+  const started = new Date(Date.now() - 3600 * 1000).toISOString();
+  const tab = (id, extra = {}) => ({ id, kind: 'claude', title: `TASK#${id.slice(1)} ${id}`, status: 'idle', sessionId: `s-${id}`, cwd: home, startedAt: started, ...extra });
+  const tabs = [tab('c1'), tab('c2'), tab('c3'), tab('c4', { focused: true }), tab('c5', { status: 'tool' })];
+  const pr = (n) => `https://github.com/o/r/pull/${n}`;
+  fs.writeFileSync(ghStates, JSON.stringify({ [pr(1)]: 'MERGED', [pr(2)]: 'MERGED', [pr(3)]: 'OPEN', [pr(4)]: 'MERGED', [pr(5)]: 'MERGED' }));
   sessions.push(...tabs);
   try {
-    const done = (tabId, extra = {}) => handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId, state: 'done', doneBecause: 'PR mergeado', ...extra } });
-    for (const t of tabs) await handlers.req['tool.call']({ tool: 'sessions_card', tabId: 'g', args: { tabId: t.id, state: 'working', headline: 'rodando' } });
-    for (const t of tabs) t.status = 'idle';
-    const r = await done('c1');
-    assert.match(r.content[0].text, /fecha sozinha/);
-    await done('c2');
-    await done('c3', { keepOpen: true });
+    await changed();
     const mark = calls.length;
+    for (const [i, t] of tabs.entries()) {
+      const hook = (name, payload) => handlers.note.event({ type: 'hook', tabId: t.id, name, payload: { session_id: t.sessionId, ...payload } });
+      hook('UserPromptSubmit', { prompt: `abre o PR ${i + 1}` });
+      if (t.id !== 'c5') hook('Stop', { last_assistant_message: `PR aberto: ${pr(i + 1)}` });
+    }
+    await new Promise((r) => setTimeout(r, 600));
     await changed();
     const after = calls.slice(mark);
-    assert.deepEqual(after.filter(([m]) => m === 'session.close').map(([, p]) => p.tabId), ['c1', 'c2']);
-    assert.deepEqual(after.filter(([m]) => m === 'window.notify').map(([, p]) => p.title), ['2 sessões terminadas fechadas']);
-    assert.deepEqual(reportLines(dataDir).map((h) => [h.tabId, h.by]).sort(), [['c1', 'gerente g'], ['c2', 'gerente g']]);
-
+    assert.deepEqual(after.filter(([m]) => m === 'session.close').map(([, p]) => p.tabId), ['c1', 'c2'], 'open PR, focused tab and running turn stay');
+    assert.deepEqual(after.filter(([m]) => m === 'window.notify').map(([, p]) => p.title), ['2 sessões concluídas, abas fechadas']);
+    assert.deepEqual(reportLines(dataDir).filter((h) => h.by === 'sozinha: concluiu').map((h) => [h.tabId, h.outcome]).sort(), [['c1', 'done'], ['c2', 'done']]);
+    for (const t of tabs.slice(0, 2)) sessions.splice(sessions.indexOf(t), 1);
     const again = calls.length;
     await changed();
-    assert.equal(calls.slice(again).some(([m]) => m === 'session.close'), false, 'a aba já fechada uma vez não é fechada de novo');
-
-    const nodes = read().nodes;
-    const c3 = Object.keys(nodes).find((k) => nodes[k].tabId === 'c3');
-    assert.deepEqual([nodes[c3].card.keepOpen, nodes[c3].card.closeFor], [true, null]);
-    assert.equal(nodes[Object.keys(nodes).find((k) => nodes[k].tabId === 'c1')].card.closeFor, null, 'fechou e desarmou');
-
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-cwd-'));
-    const c4 = { id: 'c4', kind: 'claude', title: 'c4', status: 'idle', sessionId: 's-c4', cwd, focused: true };
-    sessions.push(c4);
-    tabs.push(c4);
-    await done('c4');
-    await changed();
-    assert.equal(calls.slice(again).some(([m, p]) => m === 'session.close' && p.tabId === 'c4'), false, 'a aba na sua frente espera você sair dela');
-    tabs.pop();
-    sessions.splice(sessions.indexOf(c4), 1);
-    const k4 = Object.keys(read().nodes).find((k) => read().nodes[k].tabId === 'c4');
-    queue['session.openClaude'] = [{ tabId: 'c5', resumed: true }];
-    handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `resume:${k4}` } });
-    await new Promise((r) => setTimeout(r, 100));
-    const c5 = { id: 'c5', kind: 'claude', title: 'c4', status: 'idle', sessionId: 's-c4', cwd };
-    sessions.push(c5);
-    tabs.push(c5);
-    const before = calls.length;
-    await changed();
-    assert.equal(calls.slice(before).some(([m]) => m === 'session.close'), false, 'a conversa retomada não fecha de novo');
-    assert.equal(read().nodes[k4].card.closeFor, null);
-
-    if (sessions.includes(tabs[0])) sessions.splice(sessions.indexOf(tabs[0]), 1);
-    const k1 = Object.keys(read().nodes).find((k) => read().nodes[k].tabId === 'c1');
-    const g = read().nodes[k1].parent;
-    handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `forget:${k1}` } });
-    await new Promise((r) => setTimeout(r, 50));
-    queue['session.openClaude'] = [{ tabId: 'c6', resumed: true }];
-    const h1 = reportLines(dataDir).find((h) => h.tabId === 'c1');
-    handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `reopen:${dayOfLine(h1)}:${h1.id}` } });
-    await new Promise((r) => setTimeout(r, 100));
-    const back = Object.values(read().nodes).find((n) => n.tabId === 'c6');
-    assert.deepEqual([back && back.parent, back && back.sessionId], [g, 's-c1'], 'the forgotten node comes back under its manager when resumed from the reports');
+    assert.equal(calls.slice(again).some(([m]) => m === 'session.close'), false);
+    handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: 'switch:*' } });
+    await new Promise((r) => setTimeout(r, 400));
+    const shown = calls.filter(([m, p]) => (m === 'view.open' || m === 'view.update') && p.viewId === 'painel').pop()[1].data;
+    const cards = Object.fromEntries(shown.cols.flatMap((c) => c.cards).map((c) => [c.key, c]));
+    assert.deepEqual([cards['@c3'].state, cards['@c3'].reason, cards['@c3'].asked, cards['@c3'].prs.map((p) => p.label)], ['yours', 'revisar/mergear PR #3', 'abre o PR 3', ['#3']]);
+    assert.deepEqual([cards['@c5'].state, cards['@c5'].badge], ['running', 'Rodando']);
+    assert.equal(cards['@c1'], undefined, 'what closed left the board');
   } finally {
     for (const t of tabs) if (sessions.includes(t)) sessions.splice(sessions.indexOf(t), 1);
+    fs.writeFileSync(ghStates, '{}');
   }
 });
 
@@ -990,7 +975,7 @@ test('the big editor opens on the same field, sends like the card box and closes
   };
   const shown = () => calls.filter(([m, p]) => (m === 'view.open' || m === 'view.update') && p.viewId === 'painel').pop()[1].data;
   await act(`switch:${g}`);
-  await act(`expand:message:${key}`);
+  await act(`expand:answer:${key}`);
   const open = shown();
   assert.deepEqual(
     [open.editor.show, open.editor.input, open.editor.submit, open.editor.paste, open.editor.canPaste, open.canTell],

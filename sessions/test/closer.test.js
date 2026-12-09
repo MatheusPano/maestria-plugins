@@ -5,73 +5,60 @@ const assert = require('node:assert/strict');
 const { Links } = require('../lib/links');
 const closer = require('../lib/closer');
 
+const NOW = Date.parse('2026-12-09T15:00:00Z');
+const MIN = 60 * 1000;
+const PR = (n, state) => ({ url: `https://github.com/o/r/pull/${n}`, label: `#${n}`, state, ci: 'ok' });
+const merged = { prs: [PR(1, 'MERGED')], stopAt: NOW - 5 * MIN, lastEventAt: NOW - 5 * MIN };
+const finished = { prs: [], task: { number: 'TASK#7', state: 'FINISHED' }, stopAt: NOW - 5 * MIN, lastEventAt: NOW - 5 * MIN };
+
 function setup() {
   const l = new Links({}, () => 0);
   const g = l.add({ tabId: 'g', name: 'maestria', manager: true });
-  const kid = (tabId, card, extra = {}) => {
-    const k = l.add({ tabId, parent: extra.parent || g, name: tabId });
-    l.nodes[k].sessionId = `s-${tabId}`;
-    l.nodes[k].card = card && { closeFor: `s-${tabId}`, ...card };
-    Object.assign(l.nodes[k], extra.node || {});
-    return k;
-  };
-  const s = (id, extra = {}) => ({ id, kind: 'claude', title: id, status: 'idle', sessionId: `s-${id}`, ...extra });
-  return { l, g, kid, s };
+  const s = (id, facts, extra = {}) => ({ id, kind: 'claude', title: id, status: 'idle', sessionId: `s-${id}`, startedAt: new Date(NOW - 60 * MIN).toISOString(), facts, ...extra });
+  return { l, g, s };
 }
 
-const done = { state: 'done', doneBecause: 'PR mergeado' };
-
-test('fecha só a aba do done armado para a conversa dela, parada, fora do turno e fora da sua vista', () => {
-  const { l, kid, s } = setup();
-  for (const t of ['pronta', 'dorme', 'olhando', 'na-tela', 'rodando', 'agentes', 'no-turno', 'outra-conversa']) kid(t, done, t === 'no-turno' ? { node: { busy: true } } : {});
-  kid('manter', { ...done, keepOpen: true, closeFor: null });
-  kid('dispensada', { ...done, dismissed: true });
-  kid('desarmada', { ...done, closeFor: null });
-  kid('trabalhando', { state: 'working' });
-  const sub = kid('sub', done, { node: { manager: true } });
-  kid('neta', { state: 'working' }, { parent: sub });
+test('closes only a conversation that concluded by fact, resting, out of focus and off screen', () => {
+  const { l, g, s } = setup();
+  for (const t of ['pr', 'task', 'dorme', 'solta']) if (t !== 'solta') l.add({ tabId: t, parent: g, name: t });
   const sessions = [
-    s('g'),
-    s('pronta'),
-    s('dorme', { status: 'working', hibernated: true, exited: true }),
-    s('olhando', { focused: true }),
-    s('na-tela', { onScreen: true }),
-    s('rodando', { status: 'tool' }),
-    s('agentes', { backgroundAgents: 2 }),
-    s('no-turno', { status: 'ready' }),
-    s('outra-conversa', { sessionId: 's-outra' }),
-    s('manter'),
-    s('dispensada'),
-    s('desarmada'),
-    s('trabalhando'),
-    s('sub'),
-    s('neta'),
+    s('g', null),
+    s('pr', merged),
+    s('task', finished),
+    s('dorme', merged, { status: 'ended', hibernated: true }),
+    s('solta', merged),
+    s('aberto', { ...merged, prs: [PR(1, 'MERGED'), PR(2, 'OPEN')] }),
+    s('fechado', { ...merged, prs: [PR(1, 'MERGED'), PR(2, 'CLOSED')] }),
+    s('iniciada', { ...finished, task: { number: 'TASK#7', state: 'STARTED' } }),
+    s('olhando', merged, { focused: true }),
+    s('na-tela', merged, { onScreen: true }),
+    s('rodando', merged, { status: 'tool' }),
+    s('agentes', merged, { backgroundAgents: 2 }),
+    s('no-turno', { ...merged, busy: true, lastEventAt: NOW - 10 * 1000 }),
+    s('pergunta', merged, { status: 'waitingPermission' }),
+    s('erro', { ...merged, error: { text: 'rate limit', at: NOW } }),
+    s('sem-fatos', null),
   ];
-  assert.deepEqual(closer.due(l, sessions).map((d) => [d.session.id, d.by]), [['pronta', 'gerente maestria'], ['dorme', 'gerente maestria']]);
-  assert.deepEqual(closer.due(l, sessions.filter((x) => x.id !== 'neta')).map((d) => d.session.id), ['pronta', 'dorme', 'sub'], 'o gerente fecha quando não tem mais sessões abertas embaixo');
+  assert.deepEqual(closer.due(l, sessions, NOW).map((d) => [d.session.id, d.task]), [['pr', null], ['task', 'TASK#7'], ['dorme', null], ['solta', null]]);
 });
 
-test('qualquer fechamento registrado desarma o done; os cartões de antes armam só com a aba aberta agora', () => {
-  const { l, kid, s } = setup();
-  const k = kid('w', done);
-  closer.disarm(l, k);
-  assert.equal(l.nodes[k].card.closeFor, null);
-  assert.deepEqual(closer.due(l, [s('w')]), [], 'a conversa retomada não fecha de novo');
+test('a manager never closes by itself; a conversation resumed already concluded waits for a turn of its own', () => {
+  const { l, g, s } = setup();
+  const manager = s('g', merged);
+  assert.deepEqual(closer.due(l, [manager], NOW), [], 'a manager without sessions');
+  l.add({ tabId: 'w', parent: g, name: 'w' });
+  assert.deepEqual(closer.due(l, [manager, s('w', null)], NOW), []);
 
-  const aberta = kid('aberta', null);
-  const fechada = kid('fechada', null);
-  const dispensada = kid('dispensada', null);
-  l.nodes[aberta].card = { ...done };
-  l.nodes[fechada].card = { ...done };
-  l.nodes[dispensada].card = { ...done, dismissed: true };
-  assert.equal(closer.migrate(l, [s('aberta'), s('dispensada')]), true);
-  assert.deepEqual([aberta, fechada, dispensada].map((x) => l.nodes[x].card.closeFor), ['s-aberta', null, null]);
-  assert.equal(closer.migrate(l, [s('aberta')]), false, 'migra uma vez só');
+  const resumed = s('r', merged, { startedAt: new Date(NOW - MIN).toISOString() });
+  assert.equal(closer.endedHere(resumed), false);
+  assert.deepEqual(closer.due(l, [resumed], NOW), []);
+  const turned = { ...resumed, facts: { ...merged, stopAt: NOW - 10 * 1000 } };
+  assert.deepEqual(closer.due(l, [turned], NOW).map((d) => d.session.id), ['r']);
 });
 
-test('a notificação de uma rodada é uma só', () => {
-  assert.deepEqual(closer.notice([{ name: 'a', what: 'PR #1 mergeado' }]), { title: 'Sessão terminada fechada', body: 'a: PR #1 mergeado' });
-  const many = 'abcdefg'.split('').map((name) => ({ name, what: '' }));
-  assert.deepEqual(closer.notice(many), { title: '7 sessões terminadas fechadas', body: 'a, b, c, d, e e mais 2. Estão nos relatórios do painel.' });
+test('one notification per round: "<task> concluída, aba fechada", or the count', () => {
+  assert.deepEqual(closer.notice([{ name: 'TASK#7' }]), { title: 'TASK#7 concluída, aba fechada', body: 'Está nos relatórios do painel, com retomar.' });
+  const many = 'abcdefg'.split('').map((name) => ({ name }));
+  assert.deepEqual(closer.notice(many), { title: '7 sessões concluídas, abas fechadas', body: 'a, b, c, d, e e mais 2. Estão nos relatórios do painel.' });
   assert.equal(closer.notice(many.slice(0, 2)).body, 'a, b. Estão nos relatórios do painel.');
 });

@@ -3,9 +3,9 @@
 
 const path = require('path');
 const { tinted, colorOf, isOpen, bare } = require('./links');
-const closer = require('./closer');
 const { typeInto } = require('./wake');
-const { STATES, MAX_BULLETS, RESTING, PROMPT, agentsOf, commandsOf, behindOf, behind, running, stateOf, flagOf, sameText } = require('./cards');
+const { STATES, MAX_BULLETS, RESTING, PROMPT, agentsOf, commandsOf, behindOf, behind, running, sameText } = require('./cards');
+const { stateOf } = require('./state');
 const relay = require('./relay');
 const modelOf = require('./model');
 const { proofOf, audioOf, ProofError } = require('./proof');
@@ -34,7 +34,10 @@ function resolveCwd(cwd, { home, cwd: base, isDir }) {
   return dir;
 }
 
-const sessionsOf = async (ctx) => (await ctx.request('sessions.list')) || [];
+const sessionsOf = async (ctx) => {
+  const list = (await ctx.request('sessions.list')) || [];
+  return ctx.withFacts ? ctx.withFacts(list) : list;
+};
 
 /** [tabId] as the caller gave it, or the tab that replaced it after a Maestria restart (tab ids change; the conversation does not). */
 async function currentTab(ctx, tabId) {
@@ -117,17 +120,22 @@ function summary(s, links, sent, replyOf) {
 /** The last reply joined to a stopped session, as the panel sees it (the card's state depends on it). */
 const withReply = (s, replyOf) => (replyOf && !s.reply && s.sessionId && !s.needsYou && (RESTING.has(s.status) || s.hibernated) ? { ...s, reply: replyOf(s) } : s);
 
-/** The card as the manager wrote it, and what the panel shows now when the tab says otherwise (it ended mid-turn, stalled, waits on the user). */
+/** The panel's state, in the card's words: the board derives it from facts, never from the card. */
+const SHOWS = { running: 'working', yours: 'needs_you', ended: 'done' };
+
+/** The card as the manager wrote it, and what the panel shows now when the facts say otherwise (it ended mid-turn, waits on the user). */
 function cardSummary(card, s) {
-  const shows = stateOf(card, s);
-  const flag = flagOf(card, s);
+  const cut = card.state === 'working' && Boolean(card.busy) && !card.dismissed && (Boolean(s.hibernated) || s.status === 'ended');
+  const st = stateOf(s);
+  const calm = st.state === 'yours' && !st.reason.red && card.state === 'done';
+  const shows = cut ? 'needs_you' : calm ? 'done' : SHOWS[st.state];
   return {
     card: cardLink(s.id),
     cardState: card.state,
     cardHeadline: card.headline || null,
     doneBecause: card.doneBecause || null,
     ...(card.auto ? { cardAuto: true } : {}),
-    ...(shows !== card.state || flag ? { cardShows: shows, ...(flag ? { cardFlag: flag === 'interrupted' ? 'interrupted: the tab ended or hibernated mid-turn' : 'stalled: stopped while the card says working' } : {}) } : {}),
+    ...(shows !== card.state ? { cardShows: shows, ...(cut ? { cardFlag: 'interrupted: the tab ended or hibernated mid-turn' } : {}) } : {}),
   };
 }
 
@@ -234,11 +242,6 @@ async function send({ tabId: asked, text }, ctx) {
     ready = await typeInto({ request: ctx.request, list: () => sessionsOf(ctx) }, s, body);
   } catch (e) {
     throw new ToolError(e.message);
-  }
-  const key = ctx.links.byTab(tabId);
-  if (key && closer.armed(ctx.links.nodes[key].card)) {
-    closer.disarm(ctx.links, key);
-    ctx.save();
   }
   const busy = running(ready);
   const delivered = await confirmed(ctx, tabId, body, sentAt);
@@ -432,12 +435,10 @@ async function card({ tabId: asked, state, headline, bullets, action, proof, don
     busy: Boolean(links.nodes[key].busy),
     onPrompt: PROMPT.has(s.status),
     keepOpen: state === 'done' && keepOpen === true,
-    ...(state === 'done' ? { closeFor: keepOpen === true ? null : s.sessionId || null } : {}),
   };
   ctx.save();
   if (ctx.showPanel) await ctx.showPanel(links.rootOf(key));
-  const closing = state === 'done' && keepOpen !== true ? { closes: 'a aba fecha sozinha quando a sessão parar' } : {};
-  return ok({ ...moved(asked, tabId), ...closing, link: cardLink(tabId), panel: panelLink(ctx.tabId), ...(warnings.length ? { warnings } : {}), ...takeAnswers(ctx, await sessionsOf(ctx)) });
+  return ok({ ...moved(asked, tabId), link: cardLink(tabId), panel: panelLink(ctx.tabId), ...(warnings.length ? { warnings } : {}), ...takeAnswers(ctx, await sessionsOf(ctx)) });
 }
 
 const HANDLERS = { sessions_open: open, sessions_list: list, sessions_send: (a, ctx) => each(a, ctx, send), sessions_rename: rename, sessions_card: card, sessions_close: (a, ctx) => each(a, ctx, close) };

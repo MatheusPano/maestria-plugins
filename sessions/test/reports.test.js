@@ -71,6 +71,57 @@ test('the hooks fill the draft: goal is the first prompt, the last prompt and th
   assert.deepEqual(d.prs, [{ url: 'https://github.com/o/r/pull/9', label: 'PR #9 · r', state: null }]);
 });
 
+test('the last prompt, its time, the turn end and an error stay in the draft and survive a plugin restart', () => {
+  const dir = tmp();
+  const now = clock(at(9, 10, 0));
+  const tab = { id: 't', kind: 'claude', title: 'x', sessionId: 'a', status: 'idle', cwd: '/r' };
+  const a = reporter(dir, { now });
+  a.hook('UserPromptSubmit', { session_id: 'a', prompt: 'gera o CSV' }, tab);
+  now.add(MIN);
+  a.hook('UserPromptSubmit', { session_id: 'a', prompt: `roda os testes de novo\n${'e confere '.repeat(60)}` }, tab);
+  a.hook('UserPromptSubmit', { session_id: 'a', prompt: '<task-notification>agent done</task-notification>' }, tab);
+  now.add(MIN);
+  a.hook('StopFailure', { session_id: 'a', error: 'rate_limit' }, tab);
+  const b = reporter(dir, { now });
+  const d = b.factsOf('a');
+  assert.deepEqual([d.goal, d.lastPrompt.slice(0, 22), d.lastPrompt.length, d.fullPrompt.length > 600, d.promptAt, d.stopAt, d.error], ['gera o CSV', 'roda os testes de novo', 300, true, at(9, 10, 1), at(9, 10, 2), { text: 'rate_limit', at: at(9, 10, 2) }]);
+  b.hook('UserPromptSubmit', { session_id: 'a', prompt: 'tenta de novo' }, tab);
+  assert.equal(b.factsOf('a').error, undefined, 'a new prompt clears the error');
+  assert.equal(b.factsOf('nope'), null);
+});
+
+test('the open conversations citing a PR or a task are asked again; a new state repaints, the same one does not', async () => {
+  const now = clock(at(9, 11, 0));
+  let state = 'OPEN';
+  let asked = 0;
+  let repaints = 0;
+  const fake = {
+    commits: async () => null,
+    pr: async () => {
+      asked++;
+      return { state, ci: 'ok' };
+    },
+    task: async () => 'STARTED',
+  };
+  const r = reporter(tmp(), { now, facts: fake, changed: () => repaints++ });
+  const tab = { id: 't', kind: 'claude', title: 'TASK#5 x', sessionId: 'a', status: 'idle', cwd: '/r' };
+  const quiet = { id: 'q', kind: 'claude', title: 'sem nada', sessionId: 'b', status: 'idle', cwd: '/r' };
+  r.observe([tab, quiet]);
+  r.hook('Stop', { session_id: 'a', last_assistant_message: 'PR: https://github.com/o/r/pull/5' }, tab);
+  await new Promise((done) => setTimeout(done, 10));
+  assert.deepEqual([r.factsOf('a').prs[0].state, r.factsOf('a').task.state, repaints], ['OPEN', 'STARTED', 1]);
+  await r.pollFacts([tab, quiet]);
+  assert.equal(asked, 1, 'at most once a minute');
+  now.add(MIN);
+  await r.pollFacts([tab, quiet]);
+  assert.deepEqual([asked, repaints], [2, 1], 'the same facts do not repaint');
+  state = 'MERGED';
+  now.add(MIN);
+  await r.pollFacts([tab, quiet]);
+  assert.deepEqual([r.factsOf('a').prs[0].state, repaints], ['MERGED', 2]);
+  assert.equal(r.factsOf('b').prs.length, 0);
+});
+
 test('the day markdown follows the spec: counts in the header, one section per end, newest first', () => {
   const line = {
     ...reports.lineOf(
@@ -241,7 +292,7 @@ test('closing on purpose writes the line at once, undo takes it back, and the fa
   const now = clock(at(6, 10, 0));
   const fake = {
     commits: async () => ({ hashes: ['abc1234'], unpushed: [] }),
-    pr: async () => 'MERGED',
+    pr: async () => ({ state: 'MERGED', ci: 'ok' }),
     task: async () => 'STARTED',
   };
   const r = reporter(tmp(), { now, facts: fake, tokens: async () => 1234 });
@@ -254,7 +305,7 @@ test('closing on purpose writes the line at once, undo takes it back, and the fa
   await new Promise((done) => setImmediate(done));
   await new Promise((done) => setTimeout(done, 10));
   const line = r.store.find('2026-12-06', h2.line.id);
-  assert.deepEqual([line.outcome, line.prs[0].state, line.commits.hashes, line.tokens], ['done', 'MERGED', ['abc1234'], 1234]);
+  assert.deepEqual([line.outcome, line.prs[0].state, line.prs[0].ci, line.commits.hashes, line.tokens], ['done', 'MERGED', 'ok', ['abc1234'], 1234]);
 });
 
 test('the history of links.json moves into the day files once, with the outcome the data allows', () => {
@@ -317,7 +368,8 @@ test('facts: commits of the branch since the start with the unpushed ones, PR st
     exec: async (cmd, args) => {
       if (cmd === 'gh') {
         calls++;
-        return { code: 0, stdout: JSON.stringify({ state: 'OPEN', mergedAt: null }) };
+        assert.deepEqual(args.slice(-2), ['--json', 'state,mergedAt,statusCheckRollup']);
+        return { code: 0, stdout: JSON.stringify({ state: 'OPEN', mergedAt: null, statusCheckRollup: [{ status: 'IN_PROGRESS', conclusion: '' }] }) };
       }
       return exec(cmd, args);
     },
@@ -330,7 +382,7 @@ test('facts: commits of the branch since the start with the unpushed ones, PR st
   });
   assert.deepEqual(await f.commits(repo, 'feature/TASK#1', Date.now() - 60 * MIN), { hashes: [hash], unpushed: [hash] });
   assert.equal(await f.commits('/nao/existe', 'x', 1), null);
-  assert.equal(await f.pr('https://github.com/o/r/pull/1'), 'OPEN');
+  assert.deepEqual(await f.pr('https://github.com/o/r/pull/1'), { state: 'OPEN', ci: 'running' });
   await f.pr('https://github.com/o/r/pull/1');
   now.add(3 * MIN);
   await f.pr('https://github.com/o/r/pull/1');

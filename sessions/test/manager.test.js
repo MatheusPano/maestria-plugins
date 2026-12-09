@@ -12,7 +12,7 @@ const NOW = Date.parse('2026-12-01T12:00:00Z');
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 
-/** A manager with one fresh card waiting on you, two waiting for days, one running and one closed tab. */
+/** A manager with one fresh session waiting on you (an open PR), two waiting for days, one running and one closed tab. */
 function tree() {
   const l = new Links({}, () => NOW);
   const g = l.add({ tabId: 'g', name: 'Bootcamp', manager: true });
@@ -28,9 +28,11 @@ function tree() {
     run: kid('run', 'rodando', { state: 'working', headline: 'testes', since: NOW - 10 * 60000 }),
     gone: kid('gone', 'fechada', null),
   };
+  const since = { fresh: NOW - HOUR, old1: NOW - 130 * HOUR, old2: NOW - 424 * HOUR };
+  const facts = (id) => ({ prs: [{ url: `https://github.com/o/r/pull/${id.length}`, state: 'OPEN', ci: 'ok' }], stopAt: since[id], lastEventAt: since[id] });
   const sessions = [
-    { id: 'g', kind: 'claude', title: '▲ [G] Bootcamp', status: 'idle', sessionId: 's-g' },
-    ...['fresh', 'old1', 'old2'].map((id) => ({ id, kind: 'claude', title: id, status: 'idle', sessionId: `s-${id}` })),
+    { id: 'g', kind: 'claude', title: '▲ [G] Bootcamp', status: 'idle', sessionId: 's-g', reply: { text: 'Abri as sessões.', at: NOW - 2 * HOUR } },
+    ...['fresh', 'old1', 'old2'].map((id) => ({ id, kind: 'claude', title: id, status: 'idle', sessionId: `s-${id}`, facts: facts(id) })),
     { id: 'run', kind: 'claude', title: 'run', status: 'tool', sessionId: 's-run' },
   ];
   return { l, g, k, sessions };
@@ -43,7 +45,7 @@ test('sidebar: sessions waiting past the limit leave the red count and the badge
   const { blocks, badge } = sidebar(l, sessions, { staleMs: DAY }, NOW);
   assert.equal(badge, '1');
   const items = blocks[1].items;
-  assert.equal(items[0].subtitle, '1 precisa de você · 1 rodando · 1 pronta · 2 paradas');
+  assert.equal(items[0].subtitle, '1 precisa de você · 1 rodando · 1 sem pendência · 2 paradas');
   assert.equal(items[0].meta, '1');
   const fold = items.find((i) => i.action === `foldstale:${g}`);
   assert.equal(fold.title, '2 paradas há mais de 1 dia');
@@ -66,13 +68,13 @@ test('sidebar: the manager menu renames, cleans its stale sessions and removes; 
   assert.equal(closed.menu[0].action, `resume:${g}`);
 });
 
-test('panel: stale cards leave "Esperam você" and the manager chip, behind a row that unfolds them', () => {
+test('panel: stale cards leave "Sua vez" and the manager chip, behind a row that unfolds them', () => {
   const { l, g, sessions } = tree();
-  const col = (data) => data.cols.find((c) => c.state === 'needs_you');
+  const col = (data) => data.cols.find((c) => c.state === 'yours');
   const folded = col(board(l, g, sessions, { staleMs: DAY }, NOW));
   assert.deepEqual([folded.count, folded.cards.map((c) => c.title), folded.stale, folded.staleCards.length], ['1', ['fresh'], '2 paradas há mais de 1 dia', 0]);
   const open = col(board(l, g, sessions, { staleMs: DAY, showStale: true }, NOW));
-  assert.deepEqual([open.stale, open.staleCards.map((c) => c.title)], ['esconder as paradas', ['old2', 'old1']], 'the longest wait first');
+  assert.deepEqual([open.stale, open.staleCards.map((c) => c.title)], ['esconder as paradas', ['old2', 'old1']], 'the longest red wait first');
   const off = col(board(l, g, sessions, {}, NOW));
   assert.deepEqual([off.count, off.stale], ['3', '']);
   const chips = panel(l, g, sessions, '', { staleMs: DAY }, NOW).data.managers;
@@ -80,17 +82,14 @@ test('panel: stale cards leave "Esperam você" and the manager chip, behind a ro
   assert.equal(board(l, g, sessions, { staleMs: 6 * HOUR }, NOW).cols[0].stale, '2 paradas há mais de 6 h');
 });
 
-test('a prompt that just opened on an old working card is not stale: only a needs_you card or a reply counts the wait', () => {
-  const { l, g, k, sessions } = tree();
-  l.nodes[k.run].card = { ...l.nodes[k.run].card, since: NOW - 30 * HOUR, at: NOW - 30 * HOUR };
-  const asking = sessions.map((s) => (s.id === 'run' ? { ...s, status: 'waitingPermission', needsYou: true } : s));
+test('a live prompt is never stale however old the last event; a fresh turn leaves the paradas group', () => {
+  const { l, g, sessions } = tree();
+  const asking = sessions.map((s) => (s.id === 'old1' ? { ...s, status: 'waitingAnswer', needsYou: true } : s));
   const col = board(l, g, asking, { staleMs: DAY }, NOW).cols[0];
-  assert.deepEqual([col.count, col.stale], ['2', '2 paradas há mais de 1 dia']);
+  assert.deepEqual([col.count, col.stale], ['2', '1 parada há mais de 1 dia']);
   assert.equal(sidebar(l, asking, { staleMs: DAY }, NOW).badge, '2');
-  const prompted = sessions.map((s) => (s.id === 'old1' ? { ...s, status: 'waitingAnswer', needsYou: true } : s));
-  assert.equal(board(l, g, prompted, { staleMs: DAY }, NOW).cols[0].count, '2', 'a live prompt on an old card stays in the red count');
-  l.nodes[k.old2].card = { ...l.nodes[k.old2].card, at: NOW - HOUR };
-  assert.equal(board(l, g, sessions, { staleMs: DAY }, NOW).cols[0].stale, '1 parada há mais de 1 dia', 'a card reposted today is not stale');
+  const fresh = sessions.map((s) => (s.id === 'old2' ? { ...s, reply: { text: 'Rebase feito.', at: NOW - HOUR } } : s));
+  assert.equal(board(l, g, fresh, { staleMs: DAY }, NOW).cols[0].stale, '1 parada há mais de 1 dia', 'a reply today is not stale');
 });
 
 test('one manager\'s cleanup: only its tabs, and tabs at rest (not only hibernated ones) come', () => {

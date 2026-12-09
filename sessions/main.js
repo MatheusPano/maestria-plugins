@@ -21,6 +21,7 @@ const { Reporter } = require('./lib/reporter');
 const { Revival, CONTINUE, continueOf } = require('./lib/revive');
 const { facts } = require('./lib/facts');
 const closer = require('./lib/closer');
+const { cutOf } = require('./lib/state');
 const cleanup = require('./lib/cleanup');
 const autocard = require('./lib/autocard');
 const ci = require('./lib/ci');
@@ -33,7 +34,7 @@ const MANAGER_BRIEF = [
   'Você é um gerente de sessões na Maestria. Divida o trabalho e delegue: abra uma sessão por frente com sessions_open',
   '(cada pedido se sustenta sozinho, a sessão nova não sabe nada desta conversa), acompanhe pelos avisos [sessions] (sessions_list, que já vem enxuto, só quando precisar; all: true lista tudo)',
   'e mande instruções com sessions_send (tabIds manda o mesmo texto a várias). As sessões que você abre ganham a sua cor. No cartão, o headline é uma frase curta; a pergunta vai só em action.text. Não faça o trabalho pesado você mesmo:',
-  'coordene, junte os resultados e reporte. Um cartão só vai para done quando não sobra nada: PR mergeado ou em produção e tarefa fechada; push feito esperando PR ou merge é needs_you. O cartão done fecha a aba da sessão sozinho quando ela para (fica nos relatórios do painel, com retomar; depois disso você não fala mais com ela, só o usuário a retoma); passe keepOpen: true só quando o usuário ainda precisa da aba. Mandar mais trabalho com sessions_send desarma o fechamento até o próximo done. Uma sessão que terminou sem nada para mostrar você fecha com sessions_close. Quando citar um cartão ou o painel, cole o link maestria:// que o sessions_card devolve, sozinho na linha: clicado, ele abre o cartão. Uma sessão que para sem pergunta nem PR novo tem o cartão atualizado pelo plugin (cardAuto) e não te avisa. Você recebe um aviso [sessions] só quando uma sessão pede ação (terminou com uma pergunta, citou um PR novo, deu erro, encerrou ou hibernou no meio do turno, ou o usuário fechou a aba), no máximo um a cada 5 min e já com tabId, estado, cartão, resposta, de quem é a vez e PRs. O aviso basta para agir: atualize o cartão de cada sessão com sessions_card e responda ao usuário uma linha por sessão, com o estado real, o que falta e de quem é a vez. Só chame sessions_list ou leia o transcript quando uma entrada estiver ambígua ou cortada demais para decidir; um aviso sem mudança para o usuário se responde numa linha curta. O que o usuário escreveu direto numa sessão e as sessões esperando na aba vão no fim do aviso; sem aviso, aparecem nos events do próximo sessions_list. Nunca diga que algo está pronto sem ter conferido. O pedido do usuário chega na próxima mensagem.',
+  'coordene, junte os resultados e reporte. Um cartão só vai para done quando não sobra nada: PR mergeado ou em produção e tarefa fechada; push feito esperando PR ou merge é needs_you. O painel mostra o estado tirado de fatos (Rodando ou Sua vez, com o motivo), não do cartão, e nesta versão não mostra a ação nem as provas do cartão: o que o usuário precisa decidir vai na resposta da própria sessão. A aba de uma sessão fecha sozinha quando ela conclui por fato (task finalizada no Wiboor, ou todos os PRs citados mergeados) e está parada: vai para os relatórios do painel, com retomar, e depois disso você não fala mais com ela. Uma sessão que terminou sem nada para mostrar você fecha com sessions_close. Quando citar um cartão ou o painel, cole o link maestria:// que o sessions_card devolve, sozinho na linha: clicado, ele abre o cartão. Uma sessão que para sem pergunta nem PR novo tem o cartão atualizado pelo plugin (cardAuto) e não te avisa. Você recebe um aviso [sessions] só quando uma sessão pede ação (terminou com uma pergunta, citou um PR novo, deu erro, encerrou ou hibernou no meio do turno, ou o usuário fechou a aba), no máximo um a cada 5 min e já com tabId, estado, cartão, resposta, de quem é a vez e PRs. O aviso basta para agir: atualize o cartão de cada sessão com sessions_card e responda ao usuário uma linha por sessão, com o estado real, o que falta e de quem é a vez. Só chame sessions_list ou leia o transcript quando uma entrada estiver ambígua ou cortada demais para decidir; um aviso sem mudança para o usuário se responde numa linha curta. O que o usuário escreveu direto numa sessão e as sessões esperando na aba vão no fim do aviso; sem aviso, aparecem nos events do próximo sessions_list. Nunca diga que algo está pronto sem ter conferido. O pedido do usuário chega na próxima mensagem.',
 ].join(' ');
 
 const state = {
@@ -48,7 +49,7 @@ const state = {
   probed: false,
   modal: null,
   live: {},
-  ui: { picked: {}, rejecting: {}, clears: {}, open: {}, writing: {}, images: {}, unfolded: {}, unfoldedStale: {}, showStale: false, showRested: false, staleMs: 0, reportDay: null, reportsToday: 0, playing: null, focus: null, expanded: null },
+  ui: { picked: {}, rejecting: {}, clears: {}, open: {}, writing: {}, images: {}, unfolded: {}, unfoldedStale: {}, showStale: false, staleMs: 0, reportDay: null, reportsToday: 0, playing: null, focus: null, expanded: null },
   title: undefined,
   doctor: false,
   sent: new relay.Sent(),
@@ -116,7 +117,9 @@ function withUsage(sessions) {
 }
 
 const marked = (sessions) => (state.revival ? state.revival.mark(sessions) : sessions);
-const listSessions = async () => marked(withUsage(withReplies(withLive((await mx.request('sessions.list')) || []))));
+/** The draft of each conversation (hooks, PRs, task): the board's state and the card read from it. */
+const withFacts = (sessions) => (state.reporter ? sessions.map((s) => (s.kind === 'claude' && s.sessionId ? { ...s, facts: state.reporter.factsOf(s.sessionId) } : s)) : sessions);
+const listSessions = async () => withFacts(marked(withUsage(withReplies(withLive((await mx.request('sessions.list')) || [])))));
 
 /** Como o plugin acorda uma aba hibernada antes de digitar nela: avisa com um banner e relê as abas até ela ficar pronta. */
 const wakeIo = {
@@ -185,10 +188,7 @@ const CONFIRM_MS = 2000;
 function observeEnds(sessions) {
   if (!state.reporter) return [];
   const ended = state.reporter.observe(sessions);
-  for (const e of ended) {
-    closer.disarm(state.links, e.key);
-    if (e.closed && e.key) relay.queue(state.links, e.key, { kind: 'closed' });
-  }
+  for (const e of ended) if (e.closed && e.key) relay.queue(state.links, e.key, { kind: 'closed' });
   if (state.reporter.missing.size) setTimeout(schedule, CONFIRM_MS);
   return ended;
 }
@@ -198,32 +198,29 @@ function endTab(session, by) {
   const key = state.links.byTab(session.id);
   const reply = session.reply || (session.sessionId ? readReply(session.sessionId, session.cwd) : null);
   const h = state.reporter.close({ ...session, reply }, by);
-  closer.disarm(state.links, key);
   return { ...h, key, name: h.line.name || bare(session.title) };
 }
 
 const summaryOf = (line) => line.note || `${reports.outcomeText(line)}${line.lastReply ? `. Última resposta: “${line.lastReply}”` : ''}`;
 
-/** Fecha as abas dos cartões feitos que já pararam; uma notificação só por rodada. Uma aba que não fechou espera um tempo e avisa. */
+/** Closes the tabs whose conversation concluded by fact and rests unseen; one notification per round. A tab that did not close waits and warns. */
 const RETRY_MS = 10 * 60 * 1000;
 async function closeDone(sessions) {
   const closed = [];
   const now = Date.now();
-  for (const { key, session, by } of closer.due(state.links, sessions)) {
+  for (const { key, session, task } of closer.due(state.links, sessions, now)) {
     if (now - (state.closeFailed.get(session.id) || 0) < RETRY_MS) continue;
-    const h = endTab(session, by);
+    const h = endTab(session, 'sozinha: concluiu');
     try {
       await mx.request('session.close', { tabId: session.id });
     } catch (e) {
       state.reporter.undo(h);
-      const n = state.links.nodes[key];
-      if (n && n.card && n.card.state === 'done') n.card = { ...n.card, closeFor: session.sessionId };
       state.closeFailed.set(session.id, now);
       mx.request('window.showBanner', { text: `sessions: não fechou ${h.name} (${e.message}); tento de novo em 10 min` }).catch(() => {});
       continue;
     }
-    relay.forget(state.links, key);
-    closed.push({ name: h.name, what: summaryOf(h.line) });
+    if (key) relay.forget(state.links, key);
+    closed.push({ name: task || h.name });
   }
   if (closed.length) await mx.request('window.notify', closer.notice(closed)).catch(() => mx.request('window.showBanner', { text: closer.notice(closed).title }).catch(() => {}));
   return closed.length > 0;
@@ -300,7 +297,6 @@ async function runCleanup() {
   let failed = 0;
   for (const s of sessions.filter((x) => still.has(x.id))) {
     const key = state.links.byTab(s.id);
-    const was = key && state.links.nodes[key].card;
     const h = endTab(s, 'você, na limpeza');
     try {
       await mx.request('session.close', { tabId: s.id });
@@ -308,8 +304,6 @@ async function runCleanup() {
       closed++;
     } catch (e) {
       state.reporter.undo(h);
-      const n = key && state.links.nodes[key];
-      if (n && was && was.closeFor && n.card) n.card = { ...n.card, closeFor: was.closeFor };
       failed++;
       mx.log('limpeza não fechou', s.id, e.message);
     }
@@ -373,10 +367,10 @@ async function refresh() {
   const carded = autocard.run(state.links, sessions);
   await compactIdle(sessions);
   const reconciled = state.links.reconcile(sessions);
-  const migrated = closer.migrate(state.links, sessions);
+  if (state.reporter) state.reporter.pollFacts(sessions).catch((e) => mx.log('facts:', e.message));
   const auto = await closeDone(sessions);
   deliverPending(sessions);
-  if (reconciled || migrated || gone.length || settled || cut || carded || auto) writeLinks();
+  if (reconciled || gone.length || settled || cut || carded || auto) writeLinks();
   await flushRelays(sessions);
   await sendOnce(state.retitled, state.links.retitles(sessions), (w) => w.title, ({ tabId, title }) =>
     mx.request('session.rename', { tabId, title }).catch((e) => mx.log('rename:', e.message)),
@@ -556,6 +550,7 @@ const prsOf = (s) => {
 
 const ctx = ({ tabId, cwd }) => ({
   request,
+  withFacts,
   exec,
   prsOf,
   replyOf: (s) => (s && s.sessionId ? readReply(s.sessionId, s.cwd) : null),
@@ -864,7 +859,6 @@ async function resume(key) {
   if (!n) return null;
   const open = (await listSessions()).find((s) => s.id === n.tabId && isOpen(s));
   if (open) return mx.request('session.focus', { tabId: open.id });
-  closer.disarm(state.links, key);
   const r = await reopenConversation(n);
   n.tabId = r.tabId;
   n.cwd = r.cwd;
@@ -954,10 +948,12 @@ async function readyTabOf(key) {
   return s;
 }
 
-/** "continuar" on a conversation cut mid-turn by a reboot: wakes it if needed and asks it to go on. */
+/** "continuar" on a conversation cut mid-turn by a reboot or a hibernation: wakes it if needed and asks it to go on. */
 async function continueCard(key) {
+  const tab = await tabOfCard(key);
+  const before = (await listSessions()).find((x) => x.id === tab.id);
+  if (!(continueOf(before) || cutOf(before)) || state.continuing.has(tab.id)) return null;
   const s = await readyTabOf(key);
-  if (!continueOf((await listSessions()).find((x) => x.id === s.id)) || state.continuing.has(s.id)) return null;
   state.continuing.add(s.id);
   try {
     await request('terminal.sendText', { tabId: s.id, text: CONTINUE, submit: true });
@@ -968,7 +964,7 @@ async function continueCard(key) {
   return schedule();
 }
 
-/** "não continuar": the conversation cut mid-turn leaves "Esperam você" without a prompt. */
+/** "não continuar": the conversation cut mid-turn leaves Sua vez without a prompt. */
 async function dropContinue(key) {
   const s = await tabOfCard(key);
   if (state.revival) state.revival.drop(s.id);
@@ -1086,6 +1082,13 @@ async function onCard(verb, key, rest, values) {
   return null;
 }
 
+/** The PR [i] the conversation of the tab [tabId] cited (the footer of its card). */
+async function openCitedPr(tabId, i) {
+  const s = (await listSessions()).find((x) => x.id === tabId);
+  const prs = (s && s.facts && s.facts.prs && s.facts.prs.length ? s.facts.prs : ((s && s.reply && s.reply.links) || []).filter((l) => /\/pull\/\d+/.test(l.url || ''))) || [];
+  return prs[i] ? mx.request('window.openUrl', { url: prs[i].url }) : null;
+}
+
 /** Um PR achado no transcript da sessão [tabId]. */
 async function openFound(tabId, i) {
   const s = (await listSessions()).find((x) => x.id === tabId);
@@ -1142,6 +1145,7 @@ async function onAction(act, values) {
   if (CARD_VERBS.includes(verb)) return onCard(verb, a, [b, ...more], values);
   if (verb === 'pr' || verb === 'image') return onProof(verb, a, Number(b));
   if (verb === 'url') return openFound(a, Number(b));
+  if (verb === 'fpr') return openCitedPr(a, Number(b));
   const links = state.links;
   const titleOf = async (tabId) => ((await mx.request('sessions.list')) || []).find((s) => s.id === tabId)?.title || tabId;
   if (verb === 'novo') return createManager();
@@ -1159,10 +1163,6 @@ async function onAction(act, values) {
     return pr ? mx.request('window.openUrl', { url: pr.url }) : null;
   }
   if (verb === 'reports') return onReports(a, b);
-  if (verb === 'rested') {
-    state.ui.showRested = !state.ui.showRested;
-    return schedule();
-  }
   if (verb === 'doctor') return openDoctor();
   if (verb === 'cleanup') return openCleanup();
   if (verb.startsWith('clean-')) return onCleanup(verb.slice(6), a);
@@ -1325,11 +1325,9 @@ mx.onNotification('view.action', ({ viewId, action, values }) => {
   });
 });
 
-/** Cartão "working" de aba aberta e parada pode virar "parou?" sem nenhum evento: o painel olha de novo. */
-const watched = (n) => n.card && n.card.state === 'working' && state.lastSessions.some((s) => s.id === n.tabId && isOpen(s) && !s.hibernated);
-
+/** Rodando and Sua vez change with time alone (a turn without its Stop hook, the wait clock, the paradas group): look again every 30 s. */
 setInterval(() => {
-  if (Object.values(state.links.nodes).some((n) => (n.events || []).some((e) => !relay.isPassive(e)) || watched(n))) schedule();
+  if (state.lastSessions.some((s) => s.kind === 'claude' && isOpen(s)) || Object.values(state.links.nodes).some((n) => (n.events || []).some((e) => !relay.isPassive(e)))) schedule();
 }, 30 * 1000).unref();
 
 /** The CI badge of the PRs in the cards follows gh, with no model call. */
