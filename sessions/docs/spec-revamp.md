@@ -166,6 +166,11 @@ falha se algum elemento passar da borda.
   citou ou quando o `headRefName` dele é a branch dela; só esses dão o motivo "revisar/mergear" e a conclusão.
 - Fatia 4: `sessions_ask_manager` aceita uma pergunta aberta por sessão; ela fecha quando o gerente manda `sessions_send`
   para a sessão, quando você escreve direto nela ou depois de 1 h. Vai mesmo com a aba do gerente em foco.
+- Fatia 5: "Fechar abas paradas" conta a espera pelo último movimento da conversa (transcript, resposta, Stop ou erro),
+  não pelo relógio do rascunho, que reinicia quando o plugin sobe. Fechar por ali grava "encerrada por você", salvo
+  quando os fatos dizem que concluiu. Uma aba cujo turno ficou vermelho depois que você abriu o modal não fecha.
+- Fatia 5: na árvore, uma aba fechada vai para o grupo "paradas" dobrado; a fechada no meio do turno fica em Sua vez,
+  vermelha, com retomar. O aviso de imagens de prova saiu do diagnóstico: a pasta `proof/` é apagada na subida.
 
 ## Fatias
 
@@ -174,10 +179,15 @@ Cada fatia é uma task no Wiboor (espaço Maestria), uma branch `feature/TASK#<n
 1. **TASK#96435 Relatórios.** Motor de relatório a partir de eventos, `reports/*.json` + `.md`, rascunho vivo,
    causa da morte por fatos, visão Relatórios no lugar de "terminaram hoje" e do histórico, conversão de
    `links.history`.
+   Entregue: PR #44 (sessions 1.9.0).
 2. **TASK#96436 Reboot sem mentira e retomada automática.** MaestrIA-rs: causa e hora da morte na aba restaurada e
    resume sem prompt. Plugin: estado verdadeiro da restaurada, retomada em lotes de 4, "continuar?" em um clique.
+   Entregue: PR #45 (sessions 1.10.0) e MaestrIA-rs PR #72.
 3. **TASK#96437 Estado por fatos e cartão novo.** Rodando/Sua vez com motivo, `gh` e Wiboor, fechamento automático
    quando concluiu, cartão com "você pediu"/"respondeu", critério de 220 px com teste de layout.
+   Entregue: PR #46 (sessions 1.11.0).
 4. **TASK#96438 Gerente enxuto (2.0.0).** Remove `[sessions]`, `relay`, `sessions_card` e `cardAuto`; adiciona
    `sessions_ask_manager`; `sessions_list` com fatos.
+   Entregue: PR #47 (sessions 2.0.0).
 5. **TASK#96439 Lateral, limpeza e diagnóstico.** Árvore no modelo novo, limpeza com um critério, doctor sem hooks.
+   Entregue: PR #48 (sessions 2.1.0).

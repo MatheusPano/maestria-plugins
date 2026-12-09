@@ -140,7 +140,7 @@ test('the sidebar never calls a restored tab "Encerrada" nor "Hibernada"', () =>
   const sessions = r.mark([{ id: 'g', kind: 'claude', title: 'g', status: 'idle', statusLabel: 'Ocioso' }, parked('busy'), parked('calm')]);
   const items = sidebar(links, sessions, {}, BOOT + MIN).blocks.flatMap((b) => b.items || []);
   assert.equal(items.some((i) => /Encerrada|Hibernada/.test(i.subtitle || '')), false);
-  assert.ok(items.some((i) => i.title === 'busy' && i.subtitle === 'interrompida pelo reboot de 05/12 12:39 — continuar?'));
+  assert.ok(items.some((i) => i.title === 'busy' && i.subtitle === 'Sua vez · interrompida pelo reboot de 05/12 12:39 — continuar?'));
   assert.ok(items.some((i) => i.title === 'calm' && i.subtitle === 'interrompida pelo reboot de 05/12 12:39'));
 });
 

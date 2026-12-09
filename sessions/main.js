@@ -50,7 +50,7 @@ const state = {
   probed: false,
   modal: null,
   live: {},
-  ui: { clears: {}, writing: {}, images: {}, unfolded: {}, unfoldedStale: {}, showStale: false, staleMs: 0, reportDay: null, reportsToday: 0, focus: null, expanded: null },
+  ui: { clears: {}, writing: {}, images: {}, unfoldedStale: {}, showStale: false, staleMs: 0, reportDay: null, reportsToday: 0, focus: null, expanded: null },
   title: undefined,
   doctor: false,
   sent: new Sent(),
@@ -73,7 +73,6 @@ const LEGACY_PANEL = 'painel:';
 const CARD = 'cartao:';
 const DOCTOR = 'diagnostico';
 const CLEANUP = 'limpeza';
-const ARCHIVE_IDLE = '3d';
 /** Esta subida do plugin: uma resposta pendente de antes do reinício vai pro gerente, não pra aba. */
 const BOOT = `${process.pid}-${Date.now()}`;
 const LIBRARY = fs.readFileSync(path.join(__dirname, 'ui', 'panel.rfwtxt'), 'utf8');
@@ -189,10 +188,11 @@ function observeEnds(sessions) {
 }
 
 /** Writes the report of the tab [session] closed on purpose by [by]; undo with state.reporter.undo when the close fails. */
-function endTab(session, by) {
+function endTab(session, by, opts) {
   const key = state.links.byTab(session.id);
+  if (key) setBusy(state.links.nodes[key], false);
   const reply = session.reply || (session.sessionId ? readReply(session.sessionId, session.cwd) : null);
-  const h = state.reporter.close({ ...session, reply }, by);
+  const h = state.reporter.close({ ...session, reply }, by, opts);
   return { ...h, key, name: h.line.name || bare(session.title) };
 }
 
@@ -220,36 +220,25 @@ async function closeDone(sessions) {
   return closed.length > 0;
 }
 
-/** The tabs parked for longer than [idle], with their last reply and last touch; [within] limits them to one manager's tabs. */
-function parkedOf(sessions, idle = cleanup.DEFAULT_IDLE, within = null) {
-  const withReply = sessions.map((s) => (cleanup.parked(s, within) && !s.reply && s.sessionId ? { ...s, reply: readReply(s.sessionId, s.cwd) } : s));
-  return cleanup.candidates(state.links, withReply, { idle, within, touched: (s) => readReply.touched(s.sessionId, s.cwd) });
+const closeDays = () => cleanup.daysOf(setting('closeAfter', cleanup.DEFAULT_DAYS));
+
+/** The tabs in Sua vez past the cleanup limit, with their last reply and last touch; [within] limits them to one manager's tabs. */
+function parkedOf(sessions, within = null) {
+  const withReply = sessions.map((s) => (cleanup.eligible(s, within) && !s.reply && s.sessionId ? { ...s, reply: readReply(s.sessionId, s.cwd) } : s));
+  return cleanup.candidates(state.links, withReply, { days: closeDays(), within, touched: (s) => readReply.touched(s.sessionId, s.cwd) });
 }
 
 /** The tabs of the sessions under the manager [key] (not its own). */
 const treeTabs = (key) => new Set(state.links.subtree(key).slice(1).map((k) => state.links.nodes[k].tabId).filter(Boolean));
 
-/** The tabs the panel's "arquivar parados" closes: parked for over 3 days, only the groups the cleanup marks by default (done card, no card). */
-function archivable(sessions) {
-  const list = cleanup.candidates(state.links, sessions, { idle: ARCHIVE_IDLE, touched: (s) => readReply.touched(s.sessionId, s.cwd) });
-  const picked = cleanup.defaults(list);
-  return list.filter((c) => picked.has(c.tabId));
-}
+const cleanupData = () => cleanup.view(state.cleanup.list, state.cleanup.picked, closeDays());
 
-async function archive() {
-  const list = parkedOf(await listSessions(), ARCHIVE_IDLE);
-  state.cleanup = { idle: ARCHIVE_IDLE, list, picked: cleanup.defaults(list), within: null };
-  return runCleanup();
-}
-
-const cleanupData = () => cleanup.view(state.cleanup.list, state.cleanup.picked, state.cleanup.idle);
-
-/** Opens "fechar abas paradas" at 1 day with the default groups picked; with [key], only that manager's sessions, tabs at rest included. */
+/** Opens "fechar abas paradas" with all but the held ones picked; with [key], only that manager's sessions. */
 async function openCleanup(key = null) {
   if (key && !state.links.nodes[key]) return null;
   const within = key ? treeTabs(key) : null;
-  const list = parkedOf(await listSessions(), cleanup.DEFAULT_IDLE, within);
-  state.cleanup = { idle: cleanup.DEFAULT_IDLE, list, picked: cleanup.defaults(list), within };
+  const list = parkedOf(await listSessions(), within);
+  state.cleanup = { list, picked: cleanup.defaults(list), within };
   const title = key ? `fechar as paradas de ${bare(state.links.nodes[key].name)}` : 'fechar abas paradas';
   return mx.request('view.open', { viewId: CLEANUP, title, modal: true, width: 760, height: 640, rfw: { library: LIBRARY, root: 'cleanup' }, data: cleanupData() });
 }
@@ -261,49 +250,42 @@ async function onCleanup(verb, arg) {
     state.cleanup = null;
     return mx.request('view.close', { viewId: CLEANUP }).catch(() => {});
   }
-  if (verb === 'idle') {
-    c.idle = arg;
-    const list = parkedOf(await listSessions(), arg, c.within);
-    if (state.cleanup !== c || c.idle !== arg) return null;
-    c.list = list;
-    c.picked = cleanup.defaults(c.list);
-  } else if (verb === 'pick') {
+  if (verb === 'pick') {
     if (!c.list.some((x) => x.tabId === arg)) return null;
     if (c.picked.has(arg)) c.picked.delete(arg);
     else c.picked.add(arg);
-  } else if (verb === 'group') {
-    const ids = c.list.filter((x) => x.group === arg).map((x) => x.tabId);
-    const all = ids.every((id) => c.picked.has(id));
-    for (const id of ids) all ? c.picked.delete(id) : c.picked.add(id);
+  } else if (verb === 'all') {
+    const free = cleanup.defaults(c.list);
+    c.picked = [...free].every((id) => c.picked.has(id)) ? new Set() : free;
   } else if (verb === 'run') return runCleanup();
   return mx.request('view.update', { viewId: CLEANUP, data: cleanupData() }).catch(() => {});
 }
 
-/** Fecha as marcadas que continuam paradas e no grupo que você viu, cada uma para o histórico, e conta numa linha. */
+/** Closes the picked tabs still past the limit and not newly held (red since you looked), each one to the reports as closed by you. */
 async function runCleanup() {
-  const { picked, idle, list: seen, within } = state.cleanup;
+  const { picked, within, list: seen } = state.cleanup;
   state.cleanup = null;
   await mx.request('view.close', { viewId: CLEANUP }).catch(() => {});
   const sessions = await listSessions();
-  const groupSeen = new Map(seen.map((x) => [x.tabId, x.group]));
-  const still = new Set(parkedOf(sessions, idle, within).filter((x) => picked.has(x.tabId) && groupSeen.get(x.tabId) === x.group).map((x) => x.tabId));
+  const heldSeen = new Map(seen.map((x) => [x.tabId, x.hold]));
+  const still = new Set(parkedOf(sessions, within).filter((x) => picked.has(x.tabId) && (!x.hold || heldSeen.get(x.tabId))).map((x) => x.tabId));
   let closed = 0;
   let failed = 0;
   for (const s of sessions.filter((x) => still.has(x.id))) {
-    const h = endTab(s, 'você, na limpeza');
+    const h = endTab(s, 'você, na limpeza', { closed: true });
     try {
       await mx.request('session.close', { tabId: s.id });
       closed++;
     } catch (e) {
       state.reporter.undo(h);
       failed++;
-      mx.log('limpeza não fechou', s.id, e.message);
+      mx.log('cleanup did not close', s.id, e.message);
     }
   }
   save();
   const skipped = picked.size - still.size;
   const text = !closed && !failed
-    ? 'nada foi fechado: as marcadas acordaram, mudaram ou já fecharam'
+    ? 'nada foi fechado: as marcadas voltaram a rodar ou já fecharam'
     : `${closed} ${closed === 1 ? 'aba fechada e guardada' : 'abas fechadas e guardadas'} nos relatórios${failed ? `; ${failed} não fecharam` : ''}${skipped ? `; ${skipped} mudaram e ficaram` : ''}`;
   return mx.request('window.showBanner', { text }).catch(() => {});
 }
@@ -352,8 +334,8 @@ async function refresh() {
   if (state.revival) state.revival.see(sessions);
   state.ui.reportsToday = state.reporter ? state.reporter.todayCount() : 0;
   state.lastSessions = sessions;
-  state.ui.parked = cleanup.candidates(state.links, sessions, { touched: (s) => readReply.touched(s.sessionId, s.cwd) }).length;
-  state.ui.archivable = archivable(sessions).length;
+  state.ui.closeDays = closeDays();
+  state.ui.parked = cleanup.candidates(state.links, sessions, { days: state.ui.closeDays, touched: (s) => readReply.touched(s.sessionId, s.cwd) }).length;
   const settled = settleTurns(sessions);
   await compactIdle(sessions);
   const reconciled = state.links.reconcile(sessions);
@@ -552,9 +534,19 @@ mx.onRequest('initialize', (params) => {
   applySettings(params.settings);
   state.file = path.join(state.dataDir || path.join(os.homedir(), '.maestria-rs', 'plugin-data', 'maestria.sessions'), 'links.json');
   load();
+  dropProofs(path.dirname(state.file));
   startReports();
   return {};
 });
+
+/** The proof images of the manager's cards, gone since 2.0.0: removed once at start. */
+function dropProofs(dir) {
+  try {
+    fs.rmSync(path.join(dir, 'proof'), { recursive: true, force: true });
+  } catch (e) {
+    mx.log('proof:', e.message);
+  }
+}
 
 /** The machine's boot time, from /proc/stat (null where there is none). */
 function bootTime() {
@@ -933,7 +925,6 @@ async function onAction(act, values) {
   if (verb === 'wake') return wakeCard(a);
   if (verb === 'continue') return continueCard(a);
   if (verb === 'nocontinue') return dropContinue(a);
-  if (verb === 'archive') return archive();
   if (verb === 'reopen') return reopen(a, b);
   if (verb === 'close') return closeTab(a);
   if (verb === 'rpr') {
@@ -952,10 +943,6 @@ async function onAction(act, values) {
   }
   if (verb === 'panel') return showPanel(a, 'raise');
   if (verb === 'switch') return showPanel(a, 'switch');
-  if (verb === 'fold') {
-    state.ui.unfolded[a] = !state.ui.unfolded[a];
-    return schedule();
-  }
   if (verb === 'foldstale') {
     state.ui.unfoldedStale[a] = !state.ui.unfoldedStale[a];
     return schedule();

@@ -467,7 +467,8 @@ test('the sidebar never calls a hibernated tab "encerrada" and links today\'s re
   const items = blocks.flatMap((b) => b.items || []);
   assert.equal(items.some((i) => /Encerrada/.test(i.subtitle || '')), false);
   assert.ok(items.some((i) => i.title === 'solta' && i.subtitle === 'Hibernada'));
-  assert.ok(items.some((i) => i.title === '3 conversas terminaram hoje' && i.action === 'reports:today:show'));
+  assert.ok(items.some((i) => i.title === 'hoje · 3 conversas' && i.action === 'reports:today:show'));
+  assert.ok(sidebar(links, sessions, {}, at(9, 10, 0)).blocks.flatMap((b) => b.items || []).some((i) => i.title === 'hoje · nenhuma conversa'));
 });
 
 test('a /clear ends the old conversation without saying the tab closed; a straggler hook does not bring it back', () => {

@@ -284,10 +284,11 @@ test('retomar uma sessão fechada reabre a conversa com --resume, na pasta e com
   assert.match(after.find(([m]) => m === 'window.showBanner')[1].text, /não retoma/);
 });
 
-test('o diagnóstico abre pela lateral e "arrumar tudo" só faz o automático; o links.json de antes perde o cartão na subida', async () => {
+test('the doctor opens from the sidebar and "arrumar tudo" does only the automatic fixes; the old links.json loses the card and the proof images at start', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
   fs.mkdirSync(path.join(dataDir, 'proof'));
   fs.writeFileSync(path.join(dataDir, 'proof', 'solta.png'), 'x');
+  fs.writeFileSync(path.join(dataDir, 'links.json.estragado-1'), '{');
   fs.writeFileSync(path.join(dataDir, 'links.json'), JSON.stringify({ nodes: {
     n1: { tabId: 'g', name: 'g', manager: true, color: 'red', parent: null, events: [{ kind: 'turn', key: 'n3', at: 1 }], relayedAt: 1 },
     n2: { tabId: 'fechou', name: 'vazia', color: 'red', parent: 'n1' },
@@ -296,6 +297,7 @@ test('o diagnóstico abre pela lateral e "arrumar tudo" só faz o automático; o
   handlers.req.initialize({ dataDir });
   const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8'));
   assert.deepEqual([saved.v, Object.keys(saved.nodes.n1).sort(), 'card' in saved.nodes.n3], [2, ['color', 'manager', 'name', 'parent', 'tabId'], false]);
+  assert.equal(fs.existsSync(path.join(dataDir, 'proof')), false);
   const before = calls.length;
   handlers.note['view.action']({ viewId: 'sidebar', action: 'doctor' });
   await tick();
@@ -306,7 +308,7 @@ test('o diagnóstico abre pela lateral e "arrumar tudo" só faz o automático; o
   await tick();
   const nodes = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
   assert.deepEqual(Object.keys(nodes), ['n1', 'n3']);
-  assert.deepEqual(fs.readdirSync(path.join(dataDir, 'proof')), []);
+  assert.equal(fs.existsSync(path.join(dataDir, 'links.json.estragado-1')), false);
 });
 
 test('um link maestria:// clicado abre o painel do gerente e o cartão da sessão', async () => {
@@ -565,38 +567,38 @@ test('a conversation that concluded by fact closes its tab by itself, writes the
   }
 });
 
-test('the cleanup opens with the default groups picked, changes the time, unpicks and closes the picked ones to the reports', async () => {
+test('the cleanup lists Sua vez past 3 days with the red ones unpicked, closes the picked ones as "encerrada por você"; the panel and the setting use the same criterion', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
   handlers.req.initialize({ dataDir });
-  const old = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString();
+  const old = new Date(Date.now() - 4 * 24 * 3600 * 1000).toISOString();
   const tabs = ['p1', 'p2', 'p3'].map((id) => ({ id, kind: 'claude', title: `TASK#9${id.slice(1)} ${id}`, status: 'idle', hibernated: true, sessionId: `s-${id}`, startedAt: old }));
-  const recent = { id: 'p4', kind: 'claude', title: 'recente', status: 'idle', hibernated: true, sessionId: 's-p4', startedAt: new Date(Date.now() - 8 * 3600 * 1000).toISOString() };
+  const recent = { id: 'p4', kind: 'claude', title: 'recente', status: 'idle', hibernated: true, sessionId: 's-p4', startedAt: new Date(Date.now() - 30 * 3600 * 1000).toISOString() };
   sessions.push(...tabs, recent);
   const act = async (viewId, a) => {
     handlers.note['view.action']({ viewId, action: 'act', values: { a } });
     await new Promise((r) => setTimeout(r, 100));
   };
   const last = (viewId) => calls.filter(([m, p]) => (m === 'view.open' || m === 'view.update') && p.viewId === viewId).pop()[1].data;
+  const refreshed = async () => {
+    handlers.note.event({ type: 'session.changed' });
+    await new Promise((r) => setTimeout(r, 400));
+    return calls.filter(([m]) => m === 'sidebar.update').pop()[1];
+  };
+  const cleanupRow = (side) => side.blocks.flatMap((b) => b.items || []).find((i) => i.action === 'cleanup');
   try {
     const failed = (t) => handlers.note.event({ type: 'hook', tabId: t.id, name: 'StopFailure', payload: { session_id: t.sessionId, error: 'rate_limit' } });
     failed(tabs[2]);
-    handlers.note.event({ type: 'session.changed' });
-    await new Promise((r) => setTimeout(r, 400));
-    const side = calls.filter(([m]) => m === 'sidebar.update').pop()[1];
-    assert.ok(side.blocks.some((b) => b.items && b.items.some((i) => i.action === 'cleanup' && i.title === '3 paradas há mais de 1 dia')));
+    assert.equal(cleanupRow(await refreshed()).title, '2 paradas há mais de 3 dias', 'p3 failed just now: not past the limit');
 
     await act('sidebar', 'cleanup');
     const open = calls.filter(([m, p]) => m === 'view.open' && p.viewId === 'limpeza').pop()[1];
-    assert.deepEqual([open.modal, open.rfw.root], [true, 'cleanup']);
-    assert.equal(last('limpeza').summary, '2 marcadas · fica 1 aberta');
-    await act('limpeza', 'clean-idle:6h');
-    assert.equal(last('limpeza').summary, '3 marcadas · fica 1 aberta', 'com 6 h entra a de 8 h');
-    await act('limpeza', 'clean-pick:p4');
-    await act('limpeza', 'clean-group:open');
-    assert.equal(last('limpeza').summary, '3 marcadas · fica 1 aberta');
-    await act('limpeza', 'clean-group:open');
+    assert.deepEqual([open.modal, open.rfw.root, open.data.criterion], [true, 'cleanup', 'Sua vez há mais de 3 dias']);
+    assert.deepEqual(last('limpeza').items.map((i) => [i.tabId, i.checked]), [['p1', true], ['p2', true]]);
+    await act('limpeza', 'clean-all');
+    assert.equal(last('limpeza').summary, '0 marcadas · ficam 2 abertas');
+    await act('limpeza', 'clean-all');
     await act('limpeza', 'clean-pick:p1');
-    assert.equal(last('limpeza').summary, '1 marcada · ficam 3 abertas');
+    assert.equal(last('limpeza').summary, '1 marcada · fica 1 aberta');
 
     const mark = calls.length;
     await act('limpeza', 'clean-run');
@@ -604,17 +606,25 @@ test('the cleanup opens with the default groups picked, changes the time, unpick
     assert.deepEqual(after.filter(([m]) => m === 'session.close').map(([, p]) => p.tabId), ['p2']);
     assert.ok(after.some(([m, p]) => m === 'view.close' && p.viewId === 'limpeza'));
     assert.ok(after.some(([m, p]) => m === 'window.showBanner' && p.text === '1 aba fechada e guardada nos relatórios'));
-    assert.deepEqual(reportLines(dataDir).filter((h) => h.tabId.startsWith('p')).map((h) => [h.tabId, h.by]), [['p2', 'você, na limpeza']]);
-
+    assert.deepEqual(reportLines(dataDir).filter((h) => h.tabId.startsWith('p')).map((h) => [h.tabId, h.by, h.outcome]), [['p2', 'você, na limpeza', 'closed']]);
     sessions.splice(sessions.indexOf(tabs[1]), 1);
+
     await act('sidebar', 'cleanup');
-    assert.equal(last('limpeza').summary, '1 marcada · fica 1 aberta');
+    assert.equal(last('limpeza').summary, '1 marcada · ficam 0 abertas');
     failed(tabs[0]);
     const again = calls.length;
     await act('limpeza', 'clean-run');
-    assert.equal(calls.slice(again).some(([m]) => m === 'session.close'), false, 'a que mudou de grupo depois que você viu não fecha');
+    assert.equal(calls.slice(again).some(([m]) => m === 'session.close'), false, 'one that turned red since you looked stays');
     assert.ok(calls.slice(again).some(([m, p]) => m === 'window.showBanner' && /nada foi fechado/.test(p.text)));
+
+    handlers.note['settings.changed']({ settings: { closeAfter: '1' } });
+    assert.equal(cleanupRow(await refreshed()).title, '1 parada há mais de 1 dia', 'p4 waits 30 h; p1 and p3 failed just now');
+    const board = calls.filter(([m, p]) => (m === 'view.open' || m === 'view.update') && p.viewId === 'painel').pop();
+    if (board) assert.equal(board[1].data.clean, 'fechar 1 parada há mais de 1 dia…');
+    handlers.note['settings.changed']({ settings: { closeAfter: '7' } });
+    assert.equal(cleanupRow(await refreshed()), undefined);
   } finally {
+    handlers.note['settings.changed']({ settings: {} });
     for (const t of [...tabs, recent]) if (sessions.includes(t)) sessions.splice(sessions.indexOf(t), 1);
   }
 });
@@ -797,7 +807,7 @@ test('removing a manager asks first; "close" sends the tree to the reports, "rel
   }
 });
 
-test('"fechar as paradas deste gerente" opens the cleanup on that tree only, with the tabs at rest included', async () => {
+test('"fechar as paradas deste gerente" opens the same cleanup on that tree only, with the tabs at rest included', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
   handlers.req.initialize({ dataDir });
   const old = new Date(Date.now() - 5 * 24 * 3600 * 1000).toISOString();
@@ -812,8 +822,8 @@ test('"fechar as paradas deste gerente" opens the cleanup on that tree only, wit
     await new Promise((r) => setTimeout(r, 200));
     const open = calls.filter(([m, p]) => m === 'view.open' && p.viewId === 'limpeza').pop()[1];
     assert.match(open.title, /^fechar as paradas de /);
-    const items = open.data.groups.flatMap((x) => x.items.map((i) => i.tabId));
-    assert.deepEqual(items, ['q1'], 'q2 is not in this tree; q1 is idle, not hibernated, and still comes');
+    assert.equal(open.data.criterion, 'Sua vez há mais de 3 dias');
+    assert.deepEqual(open.data.items.map((i) => i.tabId), ['q1'], 'q2 is not in this tree; q1 is idle, not hibernated, and still comes');
   } finally {
     for (const t of tabs) sessions.splice(sessions.indexOf(t), 1);
   }

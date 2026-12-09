@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { parse, expand, minWidth, walk } = require('./rfw-layout');
-const { cases, reportsLane } = require('./layout-cases');
+const { cases, reportsLane, treeRows } = require('./layout-cases');
 
 const COLUMN = 220;
 const SOURCE = fs.readFileSync(path.join(__dirname, '..', 'ui', 'panel.rfwtxt'), 'utf8');
@@ -91,4 +91,48 @@ test('the check bites: a title out of its Flexible or the buttons in a Row overf
   const rowButtons = parse(SOURCE.replace(/widget Buttons = Padding\(\s*padding: \[0\.0, 10\.0, 0\.0, 0\.0\],\s*child: Wrap\(/, 'widget Buttons = Padding(padding: [0.0, 10.0, 0.0, 0.0], child: Row('));
   const cut = lanes().find((x) => x.card && x.card.canContinue);
   assert.ok(minWidth(expand(rowButtons, 'Lane', { col: cut.col }, DATA)) > COLUMN);
+});
+
+/**
+ * The narrowest a row of the side bar's flat list can be, after crates/mx-app/src/rfw_view/blocks_list.rs: the title and
+ * the subtitle truncate in a flexed column, so only the paddings, the indent, the chevron, the dot or icon, the hover
+ * buttons (invisible, still laid out) and the meta stay rigid. Text is 13.5 px, the meta 2 px smaller.
+ */
+const SIZE = 13.5;
+function rowRigid(it) {
+  let w = 6 + (it.indent || 0) * 16 + 6;
+  if (it.expanded !== undefined) w += 21;
+  if (it.avatar) w += (it.avatar.size || 26) + (it.avatar.size ? 7 : 10);
+  else if (it.icon) w += 16 + 10;
+  w += (it.actions || []).length * 26;
+  if (it.meta) w += 8 + String(it.meta).length * (SIZE - 2) * 0.55;
+  return w;
+}
+
+/** The side bar at its 248 px minimum, less a 12 px gutter on each side; a title keeps at least 40 px to show a few letters. */
+const SIDEBAR = 248 - 24;
+const TITLE_ROOM = 40;
+
+test('at the side bar\'s minimum width every tree row fits: rigid parts leave room for the title, which truncates', () => {
+  const { blocks, variants } = treeRows();
+  const lists = blocks.filter((b) => b.type === 'list');
+  assert.ok(lists.every((b) => b.flat), 'flat lists truncate the title and the subtitle');
+  const items = lists.flatMap((b) => b.items);
+  const tree = lists[0].items;
+  for (const v of variants.filter((x) => !['writing', 'answering', 'pending'].includes(x))) assert.ok(tree.some((i) => i.title.includes(` ${v} `)), `no row for ${v}`);
+  assert.ok(tree.some((i) => i.action && i.action.startsWith('foldstale:')));
+  assert.ok(tree.some((i) => /interrompida/.test(i.subtitle || '')));
+  assert.ok(tree.some((i) => /^fechada/.test(i.subtitle || '')));
+  assert.ok(Math.max(...tree.map((i) => i.indent || 0)) >= 3, 'three levels deep');
+  const over = items.filter((i) => rowRigid(i) + TITLE_ROOM > SIDEBAR).map((i) => `${String(i.title).slice(0, 30)}: ${Math.round(rowRigid(i))} px`);
+  assert.deepEqual(over, []);
+  for (const i of items) {
+    assert.equal(typeof i.title, 'string');
+    assert.ok(!i.meta || String(i.meta).length <= 6, `meta "${i.meta}" is rigid and too long`);
+  }
+});
+
+test('the tree row check bites: a long meta or a deep indent would leave no room for the title', () => {
+  assert.ok(rowRigid({ indent: 3, avatar: { size: 16 }, meta: 'há 3 dias e 4 horas', actions: [{}] }) + TITLE_ROOM > SIDEBAR);
+  assert.ok(rowRigid({ indent: 10, avatar: { size: 16 } }) + TITLE_ROOM > SIDEBAR);
 });

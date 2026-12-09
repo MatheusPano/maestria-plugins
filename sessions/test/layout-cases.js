@@ -6,6 +6,7 @@ const { Links } = require('../lib/links');
 const { board, ALL } = require('../lib/cards');
 const reports = require('../lib/reports');
 const reportView = require('../lib/report-view');
+const { sidebar } = require('../lib/tree');
 
 const NOW = Date.parse('2026-12-09T12:00:00');
 const min = (m) => NOW - m * 60000;
@@ -69,4 +70,28 @@ function reportsLane() {
   return reportView.view({ readDay: () => lines }, { now: NOW });
 }
 
-module.exports = { cases, reportsLane, LONG, WORDS, NOW };
+/** The side bar with three levels of managers and every row kind at its longest: each Sua vez reason, Rodando, stale, closed, cut. */
+function treeRows() {
+  const l = new Links({}, () => NOW);
+  const g = l.add({ tabId: 'g', name: `gerente ${LONG}`, manager: true });
+  const sub = l.add({ tabId: 'sub', parent: g, name: `sub ${LONG}`, manager: true });
+  const deep = l.add({ tabId: 'deep', parent: sub, name: `deep ${LONG}`, manager: true });
+  const sessions = [
+    { id: 'g', kind: 'claude', title: `▲ [G] gerente ${LONG}`, status: 'tool' },
+    { id: 'sub', kind: 'claude', title: `▲ [S] sub ${LONG}`, status: 'idle', sessionId: 's-sub' },
+    { id: 'deep', kind: 'claude', title: `▲ [S] deep ${LONG}`, status: 'idle', sessionId: 's-deep' },
+  ];
+  for (const [name, extra, facts] of VARIANTS) {
+    l.add({ tabId: name, parent: deep, name });
+    sessions.push({ id: name, kind: 'claude', title: `▲ [S] TASK#96439 ${name} ${LONG}`, status: 'idle', sessionId: `s-${name}`, cwd: '/r', ...extra, facts: { prs: [], lastEventAt: min(59), ...facts } });
+  }
+  l.add({ tabId: 'stale', parent: deep, name: 'stale' });
+  sessions.push({ id: 'stale', kind: 'claude', title: `${LONG} parada`, status: 'idle', sessionId: 's-stale', reply: { text: WORDS, at: min(60 * 24 * 40) }, facts: { prs: [PR(7, 'OPEN', 'ok')], lastEventAt: min(60 * 24 * 40) } });
+  l.add({ tabId: 'gone', parent: deep, name: `fechada ${LONG}` });
+  l.nodes[l.add({ tabId: 'cut', parent: deep, name: `cortada ${LONG}` })].busy = true;
+  const ui = { staleMs: 24 * 3600 * 1000, unfoldedStale: { [deep]: true }, parked: 12345, closeDays: 7, reportsToday: 1234 };
+  sessions.push({ id: 'loose', kind: 'claude', title: `solta ${LONG}`, status: 'waitingPermission', statusLabel: WORDS });
+  return { blocks: sidebar(l, sessions, ui, NOW).blocks, variants: VARIANTS.map((v) => v[0]) };
+}
+
+module.exports = { cases, reportsLane, treeRows, LONG, WORDS, NOW };

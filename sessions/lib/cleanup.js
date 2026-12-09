@@ -1,108 +1,117 @@
 'use strict';
-// "Fechar abas paradas": the hibernated (or ended) tabs idle for longer than a while, in three groups by their state from
-// facts. Picked by default only the ones with nothing for you: concluded, or with nothing pending. Each one closed goes to the reports.
+// "Fechar abas paradas": one criterion, a tab waiting on you (Sua vez) for more than N days. Every one is listed and
+// picked, except a red reason, a manager with open sessions below and a turn cut in the middle. Each one closed goes to the reports.
 
 const { bare, isOpen } = require('./links');
-const { taskOf, split, plain, agentsOf, closable } = require('./cards');
-const { stateOf, concluded } = require('./state');
+const { taskOf, split, plain, agentsOf } = require('./cards');
+const { stateOf, PROMPT } = require('./state');
 
 const HOUR = 3600 * 1000;
-const IDLES = [
-  { id: '6h', label: '6 h', ms: 6 * HOUR },
-  { id: '1d', label: '1 dia', ms: 24 * HOUR },
-  { id: '3d', label: '3 dias', ms: 72 * HOUR },
-  { id: '7d', label: '7 dias', ms: 168 * HOUR },
-];
-const DEFAULT_IDLE = '1d';
-const GROUPS = [
-  { id: 'done', title: 'Concluiu', why: 'marcadas por padrão', picked: true },
-  { id: 'free', title: 'Nada pendente', why: 'marcadas por padrão', picked: true },
-  { id: 'open', title: 'Espera você', why: 'desmarcadas: ainda esperam você ou pararam no meio', picked: false },
-];
+const DAY = 24 * HOUR;
+const DAYS = [1, 3, 7];
+const DEFAULT_DAYS = 3;
 
-const idleOf = (id) => (IDLES.find((i) => i.id === id) || IDLES[1]).ms;
-/** Hibernated or ended; with [within] (one manager's tabs), also a tab at rest, if it is one of those. */
-const parked = (s, within = null) =>
-  s.kind === 'claude' && Boolean(s.sessionId) && !s.focused && !s.onScreen && !agentsOf(s) &&
-  (within ? within.has(s.id) && (s.hibernated || s.exited || closable(s)) : Boolean(s.hibernated || s.exited));
+/** The setting's value as one of the offered choices. */
+const daysOf = (value) => {
+  const n = Number(value);
+  return DAYS.includes(n) ? n : DEFAULT_DAYS;
+};
+const daysText = (n) => `${n} ${n === 1 ? 'dia' : 'dias'}`;
+
+/**
+ * A Claude tab nobody is looking at, with no background work and no live prompt (closing it would drop the pending call);
+ * with [within] (one manager's tabs), only those.
+ */
+const eligible = (s, within) =>
+  s.kind === 'claude' && Boolean(s.sessionId) && !s.focused && !s.onScreen && !agentsOf(s) && !s.needsYou && !PROMPT.has(s.status) && (!within || within.has(s.id));
+
+/**
+ * When the conversation last moved: its transcript, its reply, its last Stop or error. Not the draft's own clock, which a
+ * plugin restart resets for every tab.
+ */
+function lastMove(s, touched) {
+  const f = s.facts || {};
+  return Math.max(touched(s) || 0, (s.reply && s.reply.at) || 0, f.stopAt || 0, (f.error && f.error.at) || 0);
+}
 
 function age(ms) {
   const h = Math.floor(ms / HOUR);
   return h < 24 ? `${h} h` : `${Math.floor(h / 24)} d`;
 }
 
-/** As abas paradas há mais de [idle], com o grupo, o porquê e há quanto tempo; [touched] diz quando a conversa mexeu por último. */
-function candidates(links, sessions, { idle = DEFAULT_IDLE, now = Date.now(), touched = () => null, within = null } = {}) {
+/** What the row says: why it waits, the last reply for a plain end of turn, or why it stays unpicked. */
+function subOf(st, s, { boss, midTurn, node }) {
+  if (boss) return 'gerente com sessões abertas embaixo';
+  if (midTurn) return 'parou no meio do turno';
+  if (st.state === 'ended') return 'a conversa já terminou';
+  const reply = s.reply && s.reply.text ? plain(s.reply.text).replace(/\s+/g, ' ').trim().slice(0, 140) : '';
+  if (st.reason.code === 'turn' && reply) return `última resposta: “${reply}”`;
+  if (st.reason.code === 'turn' && node && node.manager) return 'gerente';
+  return st.reason.text;
+}
+
+/**
+ * The tabs in Sua vez for more than [days] days (and the open tabs whose conversation already ended), the longest first;
+ * [touched] says when the transcript last changed.
+ */
+function candidates(links, sessions, { days = DEFAULT_DAYS, now = Date.now(), touched = () => null, within = null } = {}) {
   const out = [];
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const leads = (key) => links.subtree(key).slice(1).some((k) => {
     const t = byId.get(links.nodes[k].tabId);
     return Boolean(t && isOpen(t));
   });
-  for (const s of sessions.filter((x) => parked(x, within))) {
-    const at = touched(s) || Date.parse(s.startedAt) || 0;
-    if (!at || now - at < idleOf(idle)) continue;
-    const key = links.byTab(s.id);
-    const n = key ? links.nodes[key] : null;
-    const boss = Boolean(key && leads(key));
-    const midTurn = Boolean(n && n.busy);
+  for (const s of sessions.filter((x) => eligible(x, within))) {
     const st = stateOf(s, now);
-    const reason = st.state === 'yours' ? st.reason : null;
-    const done = concluded(s.facts, s.branch);
-    const waits = Boolean(reason && (reason.red || reason.code === 'question'));
-    const group = boss || midTurn || (waits && !done) ? 'open' : done ? 'done' : 'free';
-    const name = bare((n && n.name) || s.title) || s.id;
+    if (st.state === 'running') continue;
+    const at = lastMove(s, touched) || Date.parse(s.startedAt) || 0;
+    if (!at || now - at <= days * DAY) continue;
+    const key = links.byTab(s.id);
+    const node = key ? links.nodes[key] : null;
+    const boss = Boolean(key && leads(key));
+    const midTurn = Boolean(node && node.busy);
+    const red = st.state === 'yours' && st.reason.red;
+    const name = bare((node && node.name) || s.title) || s.id;
     const task = taskOf({ title: name, branch: s.branch }) || '';
-    const reply = s.reply && s.reply.text ? plain(s.reply.text).replace(/\s+/g, ' ').trim().slice(0, 140) : '';
-    const sub = boss
-      ? 'gerente com sessões abertas embaixo'
-      : midTurn
-        ? 'parou no meio do turno'
-        : group === 'done'
-          ? (reason && reason.code === 'done' ? reason.text : 'concluiu')
-          : group === 'open'
-            ? `espera você: ${reason.text}`
-            : reply
-              ? `última resposta: “${reply}”`
-              : n && n.manager
-                ? 'gerente'
-                : 'sem resposta';
-    out.push({ tabId: s.id, key, group, task, title: split(name, task), sub, idleMs: now - at, age: age(now - at) });
+    out.push({
+      tabId: s.id,
+      key,
+      task,
+      title: split(name, task),
+      sub: subOf(st, s, { boss, midTurn, node }),
+      hold: red || boss || midTurn,
+      red,
+      idleMs: now - at,
+      age: age(now - at),
+    });
   }
   return out.sort((a, b) => b.idleMs - a.idleMs);
 }
 
-/** O que vem marcado: os grupos marcados por padrão. */
-const defaults = (list) => new Set(list.filter((c) => GROUPS.find((g) => g.id === c.group).picked).map((c) => c.tabId));
+/** What comes picked, and what "all" picks: all but the ones held (red reason, manager with open sessions, cut mid-turn). */
+const defaults = (list) => new Set(list.filter((c) => !c.hold).map((c) => c.tabId));
 
-/** Os dados do modal. [picked] são os tabIds marcados. */
-function view(list, picked, idle = DEFAULT_IDLE) {
+/** The modal's data. [picked] are the picked tabIds. */
+function view(list, picked, days = DEFAULT_DAYS) {
   const on = list.filter((c) => picked.has(c.tabId));
+  const left = list.length - on.length;
   return {
-    idles: IDLES.map((i) => ({ label: i.label, act: `clean-idle:${i.id}`, active: i.id === idle })),
-    groups: GROUPS.map((g) => {
-      const items = list.filter((c) => c.group === g.id);
-      const all = items.length > 0 && items.every((c) => picked.has(c.tabId));
-      return {
-        title: `${g.title} · ${items.length}`,
-        why: g.why,
-        has: items.length > 0,
-        checked: all,
-        act: `clean-group:${g.id}`,
-        items: items.map((c) => ({ ...c, checked: picked.has(c.tabId), act: `clean-pick:${c.tabId}` })),
-      };
-    }),
+    criterion: `Sua vez há mais de ${daysText(days)}`,
+    note: 'O prazo muda nas configurações do plugin. As que têm motivo vermelho, os gerentes com sessões abertas e as cortadas no meio do turno vêm desmarcadas.',
+    all: list.some((c) => !c.hold) && list.every((c) => c.hold || picked.has(c.tabId)),
+    allLabel: `${list.length} ${list.length === 1 ? 'aba' : 'abas'}`,
+    items: list.map((c) => ({ ...c, checked: picked.has(c.tabId), act: `clean-pick:${c.tabId}` })),
     isEmpty: list.length === 0,
-    empty: 'Nenhuma aba parada há tanto tempo.',
-    summary: `${on.length} ${on.length === 1 ? 'marcada' : 'marcadas'} · ${list.length - on.length === 1 ? 'fica 1 aberta' : `ficam ${list.length - on.length} abertas`}`,
+    empty: `Nenhuma aba em Sua vez há mais de ${daysText(days)}.`,
+    summary: `${on.length} ${on.length === 1 ? 'marcada' : 'marcadas'} · ${left === 1 ? 'fica 1 aberta' : `ficam ${left} abertas`}`,
     run: on.length ? `Fechar ${on.length} e guardar nos relatórios` : 'Nada marcado',
     canRun: on.length > 0,
   };
 }
 
-/** A linha da lateral: quantas paradas há mais de um dia. */
-function sidebarLine(count) {
-  return count ? `${count} ${count === 1 ? 'parada' : 'paradas'} há mais de 1 dia` : '';
+/** The sidebar and panel line: how many wait past the limit. */
+function sidebarLine(count, days = DEFAULT_DAYS) {
+  return count ? `${count} ${count === 1 ? 'parada' : 'paradas'} há mais de ${daysText(days)}` : '';
 }
 
-module.exports = { IDLES, GROUPS, DEFAULT_IDLE, candidates, defaults, view, sidebarLine, parked };
+module.exports = { DAYS, DEFAULT_DAYS, daysOf, eligible, candidates, defaults, view, sidebarLine };

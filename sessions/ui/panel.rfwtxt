@@ -64,9 +64,9 @@ widget Meta = switch data.meta {
     child: Row(
       children: [
         Expanded(child: Text(text: data.usage, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.5, color: data.theme.faint })),
-        switch data.archive {
+        switch data.clean {
           "": SizedBox(),
-          default: Btn(label: data.archive, icon: "close", act: data.archiveAct, kind: "sec"),
+          default: Btn(label: data.clean, icon: "close", act: data.cleanAct, kind: "sec"),
         },
       ],
     ),
@@ -920,7 +920,7 @@ widget doctor = SingleChildScrollView(
       ),
       SizedBox(height: 14.0),
       switch data.isEmpty {
-        true: Text(text: "Nenhum gerente fechado com sessões abertas, nenhum cartão parado, nenhum arquivo solto.", style: { fontSize: 12.5, color: data.theme.dim }),
+        true: Text(text: "Nenhum gerente fechado com sessões abertas, nenhuma conversa sem hooks, nenhum arquivo solto.", style: { fontSize: 12.5, color: data.theme.dim }),
         default: SizedBox(),
       },
       ...for f in data.findings: Finding(f: f),
@@ -960,7 +960,7 @@ widget Finding = Padding(
   ),
 );
 
-// "Fechar abas paradas": os dados vêm de lib/cleanup.js.
+// "Fechar abas paradas": the data comes from lib/cleanup.js.
 widget cleanup = Column(
   crossAxisAlignment: "stretch",
   children: [
@@ -971,15 +971,11 @@ widget cleanup = Column(
         children: [
           Text(text: "Fechar abas paradas", style: { fontSize: 17.0, fontWeight: "w600", color: data.theme.fg }),
           SizedBox(height: 4.0),
-          Text(text: "Cada uma fechada vai para o histórico com o resumo do cartão (ou a última resposta), os PRs e o botão retomar.", style: { fontSize: 12.0, color: data.theme.dim }),
-          SizedBox(height: 12.0),
-          Row(
-            children: [
-              Text(text: "Paradas há mais de", style: { fontSize: 12.0, color: data.theme.dim }),
-              SizedBox(width: 8.0),
-              Wrap(spacing: 6.0, children: [...for i in data.idles: Toggle(text: i.label, act: i.act, active: i.active)]),
-            ],
-          ),
+          Text(text: data.criterion, style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg }),
+          SizedBox(height: 2.0),
+          Text(text: data.note, style: { fontSize: 12.0, color: data.theme.dim }),
+          SizedBox(height: 2.0),
+          Text(text: "Cada uma fechada vira linha dos relatórios, encerrada por você, com a última resposta, os PRs e o botão retomar.", style: { fontSize: 12.0, color: data.theme.dim }),
         ],
       ),
     ),
@@ -993,13 +989,8 @@ widget cleanup = Column(
           children: [
             switch data.isEmpty {
               true: Text(text: data.empty, style: { fontSize: 12.5, color: data.theme.dim }),
-              default: SizedBox(),
+              default: CleanList(),
             },
-            ...for g in data.groups:
-              switch g.has {
-                true: CleanGroup(g: g),
-                default: SizedBox(),
-              },
           ],
         ),
       ),
@@ -1022,56 +1013,52 @@ widget cleanup = Column(
   ],
 );
 
-widget CleanGroup = Padding(
-  padding: [0.0, 0.0, 0.0, 12.0],
-  child: Container(
-    decoration: { type: "box", borderRadius: [{ x: 8.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
-    child: Column(
-      crossAxisAlignment: "stretch",
-      children: [
+widget CleanList = Container(
+  decoration: { type: "box", borderRadius: [{ x: 8.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
+  child: Column(
+    crossAxisAlignment: "stretch",
+    children: [
+      Container(
+        padding: [12.0, 9.0, 12.0, 9.0],
+        decoration: { type: "box", color: data.theme.sidebar, borderRadius: [{ x: 8.0 }] },
+        child: Row(
+          children: [
+            Check(on: data.all, act: "clean-all"),
+            SizedBox(width: 10.0),
+            Expanded(child: Text(text: data.allLabel, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg })),
+          ],
+        ),
+      ),
+      ...for c in data.items:
         Container(
-          padding: [12.0, 9.0, 12.0, 9.0],
-          decoration: { type: "box", color: data.theme.sidebar, borderRadius: [{ x: 8.0 }] },
+          padding: [12.0, 8.0, 12.0, 8.0],
+          decoration: { type: "box", border: [{ style: "none" }, { color: data.theme.border, width: 1.0 }, { style: "none" }, { style: "none" }] },
           child: Row(
             children: [
-              Check(on: args.g.checked, act: args.g.act),
+              Check(on: c.checked, act: c.act),
               SizedBox(width: 10.0),
-              Expanded(child: Text(text: args.g.title, style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg })),
-              Text(text: args.g.why, style: { fontSize: 11.0, color: data.theme.faint }),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: "stretch",
+                  children: [
+                    Row(
+                      children: [
+                        Text(text: c.task, style: { fontSize: 11.0, color: data.theme.dim }),
+                        SizedBox(width: 6.0),
+                        Expanded(child: Text(text: c.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 12.5, color: data.theme.fg })),
+                      ],
+                    ),
+                    SizedBox(height: 2.0),
+                    Text(text: c.sub, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.5, color: switch c.red { true: data.theme.red, default: data.theme.dim } }),
+                  ],
+                ),
+              ),
+              SizedBox(width: 10.0),
+              Text(text: c.age, style: { fontSize: 11.5, fontFamily: data.theme.mono, color: data.theme.dim }),
             ],
           ),
         ),
-        ...for c in args.g.items:
-          Container(
-            padding: [12.0, 8.0, 12.0, 8.0],
-            decoration: { type: "box", border: [{ style: "none" }, { color: data.theme.border, width: 1.0 }, { style: "none" }, { style: "none" }] },
-            child: Row(
-              children: [
-                Check(on: c.checked, act: c.act),
-                SizedBox(width: 10.0),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: "stretch",
-                    children: [
-                      Row(
-                        children: [
-                          Text(text: c.task, style: { fontSize: 11.0, color: data.theme.dim }),
-                          SizedBox(width: 6.0),
-                          Expanded(child: Text(text: c.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 12.5, color: data.theme.fg })),
-                        ],
-                      ),
-                      SizedBox(height: 2.0),
-                      Text(text: c.sub, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.5, color: data.theme.dim }),
-                    ],
-                  ),
-                ),
-                SizedBox(width: 10.0),
-                Text(text: c.age, style: { fontSize: 11.5, fontFamily: data.theme.mono, color: data.theme.dim }),
-              ],
-            ),
-          ),
-      ],
-    ),
+    ],
   ),
 );
 

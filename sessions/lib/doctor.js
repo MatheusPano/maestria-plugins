@@ -19,23 +19,29 @@ function filesIn(dir) {
   }
 }
 
-function sizeOf(files) {
-  let bytes = 0;
-  for (const f of files) {
-    try {
-      bytes += fs.statSync(f).size;
-    } catch {}
-  }
-  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
+/** A live Claude tab whose hooks went quiet while it says it is working: without hooks its state cannot be deduced. */
+const QUIET_HOOKS = 10 * 60 * 1000;
+const ACTIVE = new Set(['working', 'tool']);
 
-/** The proof images the manager's cards left behind: since 2.0.0 there are no cards, so every one is stray. */
-const strayProofs = (dataDir) => (dataDir ? filesIn(path.join(dataDir, 'proof')).map((f) => path.join(dataDir, 'proof', f)) : []);
+/** The last hook of [s]: its draft's last event, or the node's last busy mark. */
+const quietSince = (s, node) => Math.max((s.facts && s.facts.lastEventAt) || 0, (node && node.busyAt) || 0) || null;
+
+/** A tool inside an open turn may run for long without a hook (tests, builds): only a tab with no turn open is quiet then. */
+const toolRunning = (s) => s.status === 'tool' && Boolean(s.facts && s.facts.busy);
+
+function quietTabs(links, sessions, now) {
+  return sessions.filter((s) => {
+    if (s.kind !== 'claude' || s.exited || s.hibernated || !s.sessionId || !ACTIVE.has(s.status) || toolRunning(s)) return false;
+    const key = links.byTab(s.id);
+    const last = quietSince(s, key ? links.nodes[key] : null);
+    return Boolean(last) && now - last > QUIET_HOOKS;
+  });
+}
 
 const brokenCopies = (dataDir) => (dataDir ? filesIn(dataDir).filter((f) => f.startsWith('links.json.estragado-')).map((f) => path.join(dataDir, f)) : []);
 
 /** O que está errado ou velho; [auto] diz o que "arrumar tudo" pode fazer sem perguntar. */
-function diagnose(links, sessions, { dataDir = null } = {}) {
+function diagnose(links, sessions, { dataDir = null, now = Date.now() } = {}) {
   const live = liveOf(sessions);
   const name = (k) => bare(links.nodes[k].name) || k;
   const out = [];
@@ -68,9 +74,14 @@ function diagnose(links, sessions, { dataDir = null } = {}) {
       fix: '',
     });
   }
-  const strays = strayProofs(dataDir);
-  if (strays.length) {
-    out.push({ tone: 'faint', title: `${plural(strays.length, 'imagem de prova', 'imagens de prova')} dos cartões antigos (${sizeOf(strays)})`, detail: 'Ficaram dos cartões do gerente, que saíram na versão 2.0.0.', fix: 'sweep:proof', fixLabel: 'apagar', auto: true });
+  const quiet = quietTabs(links, sessions, now);
+  if (quiet.length) {
+    out.push({
+      tone: 'yellow',
+      title: `${plural(quiet.length, 'conversa viva', 'conversas vivas')} sem hooks há mais de 10 min`,
+      detail: `${listed(quiet.map((s) => bare(s.title) || s.id))}. A aba diz que está trabalhando, mas nenhum hook chegou há mais de 10 min: sem hooks não dá para deduzir o estado (Rodando ou Sua vez) nem a resposta. Veja se os hooks da Maestria continuam instalados no Claude Code; reabrir a aba costuma resolver.`,
+      fix: '',
+    });
   }
   const broken = brokenCopies(dataDir);
   if (broken.length) {
@@ -86,9 +97,9 @@ function diagnose(links, sessions, { dataDir = null } = {}) {
   return out;
 }
 
-/** Apaga as imagens de prova soltas ('proof') ou as cópias estragadas ('broken'). */
+/** Deletes the broken copies of links.json ('broken'). */
 function sweep(what, dataDir) {
-  const files = what === 'proof' ? strayProofs(dataDir) : what === 'broken' ? brokenCopies(dataDir) : [];
+  const files = what === 'broken' ? brokenCopies(dataDir) : [];
   for (const f of files) {
     try {
       fs.unlinkSync(f);
@@ -97,7 +108,7 @@ function sweep(what, dataDir) {
   return files.length;
 }
 
-/** Os dados da janela do diagnóstico. */
+/** The doctor window's data. */
 function report(findings, links, sessions) {
   const auto = findings.filter((f) => f.auto);
   const open = liveOf(sessions);
@@ -112,4 +123,4 @@ function report(findings, links, sessions) {
   };
 }
 
-module.exports = { diagnose, sweep, report };
+module.exports = { QUIET_HOOKS, diagnose, sweep, report };

@@ -16,17 +16,13 @@ const DAY = 24 * HOUR;
 function tree() {
   const l = new Links({}, () => NOW);
   const g = l.add({ tabId: 'g', name: 'Bootcamp', manager: true });
-  const kid = (tabId, name, card) => {
-    const k = l.add({ tabId, parent: g, name });
-    if (card) l.nodes[k].card = { bullets: [], action: null, proof: null, at: card.since, ...card };
-    return k;
-  };
+  const kid = (tabId, name) => l.add({ tabId, parent: g, name });
   const k = {
-    fresh: kid('fresh', 'fresca', { state: 'needs_you', headline: 'revise o PR', since: NOW - HOUR }),
-    old1: kid('old1', 'velha 1', { state: 'needs_you', headline: 'merge?', since: NOW - 130 * HOUR }),
-    old2: kid('old2', 'velha 2', { state: 'needs_you', headline: 'decida', since: NOW - 424 * HOUR }),
-    run: kid('run', 'rodando', { state: 'working', headline: 'testes', since: NOW - 10 * 60000 }),
-    gone: kid('gone', 'fechada', null),
+    fresh: kid('fresh', 'fresca'),
+    old1: kid('old1', 'velha 1'),
+    old2: kid('old2', 'velha 2'),
+    run: kid('run', 'rodando'),
+    gone: kid('gone', 'fechada'),
   };
   const since = { fresh: NOW - HOUR, old1: NOW - 130 * HOUR, old2: NOW - 424 * HOUR };
   const facts = (id) => ({ prs: [{ url: `https://github.com/o/r/pull/${id.length}`, state: 'OPEN', ci: 'ok', own: true }], stopAt: since[id], lastEventAt: since[id] });
@@ -45,14 +41,15 @@ test('sidebar: sessions waiting past the limit leave the red count and the badge
   const { blocks, badge } = sidebar(l, sessions, { staleMs: DAY }, NOW);
   assert.equal(badge, '1');
   const items = blocks[1].items;
-  assert.equal(items[0].subtitle, '1 precisa de você · 1 rodando · 1 sem pendência · 2 paradas');
+  assert.equal(items[0].subtitle, '1 sua vez · 1 rodando · 3 paradas', 'the closed tab sits with the stale ones');
   assert.equal(items[0].meta, '1');
+  assert.deepEqual(items.map((i) => i.title), ['Bootcamp', 'fresh', 'run', '3 paradas']);
   const fold = items.find((i) => i.action === `foldstale:${g}`);
-  assert.equal(fold.title, '2 paradas há mais de 1 dia');
-  assert.equal(items.some((i) => i.title === 'old1'), false, 'folded by default');
+  assert.deepEqual([fold.title, fold.subtitle, fold.expanded], ['3 paradas', 'Sua vez há mais de 1 dia, ou fechadas', false]);
   const open = sidebar(l, sessions, { staleMs: DAY, unfoldedStale: { [g]: true } }, NOW).blocks[1].items;
-  assert.deepEqual(open.filter((i) => i.title.startsWith('old')).map((i) => i.title), ['old1', 'old2']);
-  assert.equal(open.find((i) => i.action === `foldstale:${g}`).title, 'esconder as paradas');
+  assert.deepEqual(open.map((i) => i.title), ['Bootcamp', 'fresh', 'run', 'old1', 'old2', 'fechada', 'esconder as paradas']);
+  const old = open.find((i) => i.title === 'old1');
+  assert.deepEqual([old.subtitle, old.avatar.color, old.dim, old.meta], ['Sua vez · PR #4', 'faint', true, '5 d']);
   assert.ok(k.fresh);
 });
 
@@ -92,19 +89,16 @@ test('a live prompt is never stale however old the last event; a fresh turn leav
   assert.equal(board(l, g, fresh, { staleMs: DAY }, NOW).cols[0].stale, '1 parada há mais de 1 dia', 'a reply today is not stale');
 });
 
-test('one manager\'s cleanup: only its tabs, and tabs at rest (not only hibernated ones) come', () => {
+test('one manager\'s cleanup: only its tabs past the limit, open ones at rest included; the red ones come unpicked', () => {
   const { l, sessions } = tree();
-  const touched = { fresh: NOW - HOUR, old1: NOW - 130 * HOUR, old2: NOW - 424 * HOUR, run: NOW - 200 * HOUR };
   const other = { id: 'x', kind: 'claude', title: 'de fora', status: 'idle', hibernated: true, sessionId: 's-x' };
-  touched.x = NOW - 300 * HOUR;
-  const opts = (within) => ({ idle: '1d', now: NOW, within, touched: (s) => touched[s.id] || null });
+  const opts = (within) => ({ days: 3, now: NOW, within, touched: (s) => (s.id === 'x' ? NOW - 300 * HOUR : null) });
   const all = [...sessions, other];
-  assert.deepEqual(cleanup.candidates(l, all, opts(null)).map((c) => c.tabId), ['x'], 'no scope, only hibernated ones');
+  assert.deepEqual(cleanup.candidates(l, all, opts(null)).map((c) => c.tabId), ['old2', 'x', 'old1'], 'no scope, every tab past the limit');
   const within = new Set(['fresh', 'old1', 'old2', 'run', 'gone']);
   const mine = cleanup.candidates(l, all, opts(within));
-  assert.deepEqual(mine.map((c) => [c.tabId, c.group]), [['old2', 'open'], ['old1', 'open']], 'the running, the recent and the outside one stay');
-  const asking = [...all.filter((s) => s.id !== 'old1'), { id: 'old1', kind: 'claude', title: 'old1', status: 'waitingAnswer', needsYou: true, sessionId: 's-old1' }];
-  assert.equal(cleanup.candidates(l, asking, opts(within)).some((c) => c.tabId === 'old1'), false, 'a tab at a prompt would lose its pending call: it stays');
+  assert.deepEqual(mine.map((c) => [c.tabId, c.sub, c.hold]), [['old2', 'revisar/mergear PR #4', true], ['old1', 'revisar/mergear PR #4', true]], 'the running, the recent and the outside one stay');
+  assert.deepEqual([...cleanup.defaults(mine)], []);
 });
 
 test('removing a manager: closes what rests, releases what runs, drops what is closed; the confirmation says so', () => {
