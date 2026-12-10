@@ -380,6 +380,9 @@ async function refresh() {
   }
 }
 
+/** Report lines carry the top manager of their tree: a nested manager shows its tree's. */
+const reportRoot = (key) => (key === ALL || !state.links.nodes[key] ? key : state.links.rootOf(key));
+
 /** O template só vai na primeira vez por processo: reenviá-lo reconstrói a janela e zera a rolagem. */
 function panelOf(sessions) {
   const p = panel(state.links, state.current, sessions, LIBRARY, state.ui);
@@ -387,7 +390,7 @@ function panelOf(sessions) {
   p.data.menu = boss ? manager.menu(state.current, { open: sessions.some((s) => s.id === boss.tabId && isOpen(s)) }) : [];
   p.data.hasMenu = p.data.menu.length > 0;
   if (state.ui.expanded && !state.ui.expanded.startsWith('tell:') && !p.data.editor.show) state.ui.expanded = null;
-  p.data.reports = reportView.view(state.reporter.store, { day: state.ui.reportDay, current: state.current });
+  p.data.reports = reportView.view(state.reporter.store, { day: state.ui.reportDay, current: reportRoot(state.current) });
   return p;
 }
 
@@ -413,7 +416,7 @@ async function adopt(sessions) {
   } catch {}
   for (const key of [state.current, ...keys.filter((k) => k !== state.current)].filter((k) => k && k !== ALL)) {
     const p = panel(state.links, key, sessions, LIBRARY, state.ui);
-    p.data.reports = reportView.view(state.reporter.store, { current: key });
+    p.data.reports = reportView.view(state.reporter.store, { current: reportRoot(key) });
     const r = await mx.request('view.update', { viewId: LEGACY_PANEL + key, ...p }).catch(() => ({ open: false }));
     if (!r || r.open === false) continue;
     await mx.request('view.close', { viewId: LEGACY_PANEL + key }).catch(() => {});
@@ -632,9 +635,8 @@ function trackTurn(node, name, p) {
 }
 
 /** A hook of a tab in the tree: the turn of a managed session, and what you typed straight into it (it drops a held answer and clears the question it asked its manager). */
-function nodeHook(name, tabId, payload) {
+function nodeHook(name, tabId, payload, text) {
   const p = payload || {};
-  const text = name === 'UserPromptSubmit' ? fromUser(state.sent, tabId, p.prompt) : null;
   const key = state.links.byTab(tabId);
   if (!key) return;
   const node = state.links.nodes[key];
@@ -652,8 +654,9 @@ mx.onNotification('event', ({ type, tabId, name, payload }) => {
     if (name === 'PreToolUse') state.live[tabId] = reports.toolLine(payload);
     else if (name === 'Stop' || name === 'SessionEnd') delete state.live[tabId];
     if (name === 'Stop') for (const ms of SUGGESTION_WAIT) setTimeout(schedule, ms);
-    if (state.reporter) state.reporter.hook(name, payload, state.lastSessions.find((s) => s.id === tabId) || null);
-    nodeHook(name, tabId, payload);
+    const own = name === 'UserPromptSubmit' ? fromUser(state.sent, tabId, (payload || {}).prompt) : null;
+    if (state.reporter) state.reporter.hook(name, payload, state.lastSessions.find((s) => s.id === tabId) || null, { byUser: name !== 'UserPromptSubmit' || Boolean(own) });
+    nodeHook(name, tabId, payload, own);
   }
   if (type === 'sidebar.shown' || type === 'hook' || String(type).startsWith('session.')) schedule();
 });

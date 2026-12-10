@@ -40,6 +40,10 @@ class Reporter {
   constructor({ store, links, readReply = () => null, tokens = async () => 0, facts = null, btime = () => null, now = Date.now, changed = () => {}, log = () => {} }) {
     Object.assign(this, { store, links, readReply, tokens, facts, btime, now, changed, log });
     this.drafts = store.loadLive();
+    for (const d of Object.values(this.drafts)) {
+      if ((d.v || 0) < 2) this.healResumed(d);
+      d.v = 2;
+    }
     this.seen = new Set();
     this.missing = new Map();
     this.dying = new Set();
@@ -138,8 +142,29 @@ class Reporter {
     d.lastEventAt = this.now();
     if (s) this.sync(d, s);
     this.drafts[sessionId] = d;
-    if (resumed) this.markResumed(sessionId);
+    if (resumed) {
+      const last = this.store.last(sessionId);
+      if (last) {
+        if (!d.goal) d.goal = last.line.goal || '';
+        if (!d.lastPrompt) d.lastPrompt = last.line.lastPrompt || '';
+        d.resumedFrom = { outcome: last.line.outcome, at: this.now() };
+      }
+      this.markResumed(sessionId);
+    }
     return d;
+  }
+
+  /**
+   * Once per draft of 2.1.0 or older (no `v`): one born when its tab came back from a reboot with one prompt typed for it: that prompt was
+   * not yours, so it shows what you asked before the reboot and marks the resume.
+   */
+  healResumed(d) {
+    if (!d || !d.sessionId || d.resumedFrom || (d.turns || 0) > 1) return;
+    const last = this.store.last(d.sessionId);
+    if (!last || last.line.outcome !== 'reboot' || last.line.end > d.start || !last.line.lastPrompt) return;
+    d.lastPrompt = last.line.lastPrompt;
+    if (last.line.goal) d.goal = last.line.goal;
+    d.resumedFrom = { outcome: 'reboot', at: d.start };
   }
 
   markResumed(sessionId, at = this.now()) {
@@ -151,7 +176,8 @@ class Reporter {
   }
 
   /** A hook of the tab [session] (null if the list does not have it yet). */
-  hook(name, payload, session) {
+  /** [byUser] is false for a prompt the plugin, a manager or a notice typed: it does not replace what you asked. */
+  hook(name, payload, session, { byUser = true } = {}) {
     const p = payload || {};
     const sessionId = p.session_id || (session && session.sessionId);
     if (!sessionId) return;
@@ -162,7 +188,7 @@ class Reporter {
     else if (session) this.sync(d, session);
     if (!d.cwd && p.cwd) d.cwd = p.cwd;
     d.hibernated = false;
-    let persist = reports.applyHook(d, name, p, this.now()) || created;
+    let persist = reports.applyHook(d, name, p, this.now(), { byUser }) || created;
     if (name === 'Stop' || name === 'StopFailure') {
       persist = this.takeReply(d, this.readReply(sessionId, d.cwd)) || persist;
       if (p.last_assistant_message) persist = this.takeReply(d, { text: p.last_assistant_message, at: this.now(), links: linksIn([], p.last_assistant_message) }) || persist;

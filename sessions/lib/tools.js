@@ -331,7 +331,7 @@ async function askManager({ question, context }, ctx) {
   return ok({ manager: bare(m.title), delivered, ...(delivered && running(m) ? { intoRunningTurn: true } : {}) });
 }
 
-const HANDLERS = { sessions_open: open, sessions_list: list, sessions_send: (a, ctx) => each(a, ctx, send), sessions_rename: rename, sessions_close: (a, ctx) => each(a, ctx, close), sessions_ask_manager: askManager };
+const HANDLERS = { sessions_open: open, sessions_list: list, sessions_send: (a, ctx) => each(a, ctx, send), sessions_rename: rename, sessions_close: (a, ctx) => each(a, ctx, close), sessions_ask_manager: askManager, sessions_card: async () => ok({ ignored: true }) };
 
 async function handle(name, args, ctx) {
   const fn = HANDLERS[name];

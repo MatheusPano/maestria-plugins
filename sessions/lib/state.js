@@ -11,8 +11,13 @@ const PROMPT = new Set(['waitingPermission', 'waitingAnswer']);
 const BUSY_GRACE = 30 * 1000;
 /** "ready" mid-turn is an auto-compact and lasts seconds; a turn "ready" this long ended without a hook. */
 const STALE_READY = 10 * 60 * 1000;
+/** Background work the session has not heard from (no hook) this long, with its turn over, is stuck: Sua vez. */
+const SILENT_BEHIND = 60 * 60 * 1000;
 
 const plain = (text) => String(text || '').replace(/^#{1,6} +/gm, '').replace(/\*\*|__|`/g, '');
+
+/** A prompt without the wrappers the client puts around pasted text: only the words remain. */
+const unwrap = (text) => String(text || '').replace(/<\\?\/?pasted_content\b[^>]*>/g, ' ').trim();
 
 const QUESTION = /(?<=\S)\?(?=[\s"'”»)\]*_:…]|$)/;
 const ITEM = /^\s*(?:[-*•]|\d+[.)]|[a-zA-Z][.)])\s/;
@@ -28,6 +33,20 @@ function lastAsk(text) {
 }
 
 const asksQuestion = (text) => Boolean(text) && QUESTION.test(lastAsk(text));
+/** A blocker the reply names: it needs access, a key or something only you can give before it goes on. */
+const BLOCKED = /(?<!\bn[ãa]o )\b(?:preciso (?:d[aoe]s? |que voc[êe])|falta(?:m)? (?:acesso|permiss[ãa]o|a senha|o token|a chave)|(?:estou|estamos|fiquei|ficamos) (?:sem acesso|bloquead[oa]s?)|(?:est[áa]|est[ãa]o|continua|ficou) trancad[oa]s?|aguardo (?:voc[êe]|seu|sua)|depende de voc[êe])/i;
+/** The sentence of the reply that needs you (a question or a blocker), or ''. */
+function needsYouOf(text) {
+  if (!text) return '';
+  const ask = lastAsk(text);
+  if (QUESTION.test(ask)) return ask;
+  const rows = plain(text).split('\n').map((r) => r.trim()).filter(Boolean).slice(-3);
+  for (const row of rows.reverse()) {
+    const hit = row.split(/(?<=[.!?])\s+/).find((x) => BLOCKED.test(x));
+    if (hit) return hit;
+  }
+  return '';
+}
 
 /** Background agents still running with the session's own turn already stopped. */
 const agentsOf = (s) => (s && !s.hibernated && !PROMPT.has(s.status) && Number(s.backgroundAgents)) || 0;
@@ -39,6 +58,15 @@ const behindParts = (s) => {
   return [n && `${n} ${n === 1 ? 'agente' : 'agentes'}`, commandsOf(s) && 'comando'].filter(Boolean).join(' e ');
 };
 const behind = (s) => `rodando em segundo plano (${behindParts(s)})`;
+/** Hours (or minutes) in words, e.g. "13 h", "45 min". */
+const ageText = (ms) => (ms >= 3600 * 1000 ? `${Math.floor(ms / 3600 / 1000)} h` : `${Math.max(1, Math.floor(ms / 60 / 1000))} min`);
+/** Background work quiet past SILENT_BEHIND with the turn over: its quiet time, else 0. */
+function silentBehind(s, now = Date.now()) {
+  const f = s && s.facts;
+  if (!behindOf(s) || !f || f.busy || !f.lastEventAt) return 0;
+  const quiet = now - f.lastEventAt;
+  return quiet > SILENT_BEHIND ? quiet : 0;
+}
 const running = (s) => Boolean(s) && !s.hibernated && !STOPPED.has(s.status);
 /** Closing loses no work: hibernated, stopped or ended, and nothing in the background. */
 const closable = (s) => Boolean(s) && (s.hibernated || RESTING.has(s.status) || s.status === 'ended') && !behindOf(s);
@@ -79,8 +107,8 @@ function concluded(f, branch = '') {
 }
 
 /** The reasons of Sua vez, by priority; the red ones count in the badge and in the manager chips. */
-const REASONS = ['prompt', 'continue', 'error', 'pr', 'done', 'question', 'turn'];
-const RED = new Set(['prompt', 'continue', 'error', 'pr']);
+const REASONS = ['prompt', 'continue', 'error', 'silent', 'pr', 'done', 'question', 'turn'];
+const RED = new Set(['prompt', 'continue', 'error', 'pr', 'question']);
 
 const WAITS = { waitingAnswer: 'pergunta na aba', waitingPermission: 'permissão na aba' };
 const replyOf = (s) => (s.reply && s.reply.text ? s.reply : s.facts && s.facts.lastReply ? { text: s.facts.lastReply, at: s.facts.replyAt || 0 } : null);
@@ -96,6 +124,9 @@ function stateOf(s, now = Date.now()) {
   const f = s.facts || null;
   const last = (f && f.lastEventAt) || 0;
   if (s.needsYou || PROMPT.has(s.status)) return yours('prompt', WAITS[s.status] || `esperando você na aba${s.statusLabel ? ` (${s.statusLabel})` : ''}`, last || now);
+  // A silent agent is stuck (red); a silent command alone may be a server or a watcher (Sua vez, not red).
+  const silent = !PROMPT.has(s.status) && silentBehind(s, now);
+  if (silent) return yours('silent', `${behindParts(s)} em segundo plano sem sinal há ${ageText(silent)}`, last, { red: agentsOf(s) > 0 });
   if (running(s) || behindOf(s) || hooksOpen(s, f, now)) return { state: 'running', reason: null, since: (f && f.promptAt) || last || 0 };
   if (continueOf(s)) return yours('continue', s.interrupted.text, s.interrupted.at);
   if (cutOf(s)) return yours('continue', 'hibernou no meio do turno — continuar?', last, { hibernated: true });
@@ -108,7 +139,8 @@ function stateOf(s, now = Date.now()) {
     return yours('pr', `revisar/mergear PR ${prNumber(pr.url)}`.trim(), since, { pr: { url: pr.url, ci: pr.ci || 'none' } });
   }
   if (concluded(f, s.branch)) return yours('done', f.task && f.task.state === 'FINISHED' ? `concluiu: ${f.task.number} finalizada` : 'concluiu: PRs mergeados', since);
-  if (reply && asksQuestion(reply.text)) return yours('question', 'a resposta termina em pergunta', since);
+  const need = reply ? needsYouOf(reply.text) : '';
+  if (need) return yours('question', `precisa de você: “${need.replace(/\s+/g, ' ').trim()}”`, since);
   const used = Boolean(reply || (f && f.promptAt) || (s.activity && s.activity.lastPrompt));
   return yours('turn', used ? 'terminou o turno' : 'esperando o primeiro pedido', since);
 }
@@ -127,14 +159,18 @@ module.exports = {
   PROMPT,
   BUSY_GRACE,
   STALE_READY,
+  SILENT_BEHIND,
   REASONS,
   plain,
+  unwrap,
   lastAsk,
   asksQuestion,
+  needsYouOf,
   agentsOf,
   commandsOf,
   behindOf,
   behind,
+  silentBehind,
   running,
   closable,
   concluded,

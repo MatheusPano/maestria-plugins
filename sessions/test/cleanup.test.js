@@ -100,11 +100,11 @@ test('the one that stopped mid-turn, the one with an error and the manager with 
   assert.deepEqual([...cleanup.defaults(list)], []);
 });
 
-test('a session whose reply ends in a question is not red: picked, with the reason', () => {
+test('a session whose reply ends in a question is red: listed with the reason, not picked', () => {
   const { l, kid, s, opts } = setup();
   kid('pergunta', 'pergunta');
   const list = cleanup.candidates(l, [s('pergunta', 0, { reply: { text: 'Qual das duas prefere?', at: NOW - 4 * DAY } })], opts(3));
-  assert.deepEqual(list.map((c) => [c.sub, c.hold]), [['a resposta termina em pergunta', false]]);
+  assert.deepEqual(list.map((c) => [c.sub, c.hold]), [['precisa de você: “Qual das duas prefere?”', true]]);
 });
 
 test('[within] limits the list to one manager\'s tabs, open tabs at rest included', () => {

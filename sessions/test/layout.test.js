@@ -76,9 +76,13 @@ test('the card at 220 px: the title ellipsizes, the badge and the buttons wrap, 
         found.go = true;
         assert.ok(trail.includes('Wrap'), `${lane.name}: the buttons do not wrap`);
       }
-      if (n.w === 'Text' && [lane.card.asked, lane.card.said, lane.card.reason, lane.card.branch].includes(a.text) && a.text) {
-        assert.ok(a.maxLines >= 1 && a.overflow === 'ellipsis', `${lane.name}: "${String(a.text).slice(0, 20)}" has no ellipsis`);
-      }
+      const short = [lane.card.asked, lane.card.branch].includes(a.text);
+      const long = [lane.card.said, lane.card.reason].includes(a.text);
+      const clamped = a.maxLines === 1 && a.overflow === 'ellipsis';
+      const cut = !a.maxLines && String(a.text).length <= 160;
+      if (n.w === 'Text' && a.text && short && !long) assert.ok(clamped, `${lane.name}: "${String(a.text).slice(0, 20)}" has no ellipsis`);
+      if (n.w === 'Text' && a.text && long && !short) assert.ok(cut, `${lane.name}: "${String(a.text).slice(0, 20)}" is clamped or uncut`);
+      if (n.w === 'Text' && a.text && long && short) assert.ok(clamped || cut, `${lane.name}: "${String(a.text).slice(0, 20)}"`);
     });
     assert.deepEqual(found, { title: true, badge: true, go: true }, lane.name);
   }
@@ -135,4 +139,10 @@ test('at the side bar\'s minimum width every tree row fits: rigid parts leave ro
 test('the tree row check bites: a long meta or a deep indent would leave no room for the title', () => {
   assert.ok(rowRigid({ indent: 3, avatar: { size: 16 }, meta: 'há 3 dias e 4 horas', actions: [{}] }) + TITLE_ROOM > SIDEBAR);
   assert.ok(rowRigid({ indent: 10, avatar: { size: 16 } }) + TITLE_ROOM > SIDEBAR);
+});
+
+test('no text of the panel is clamped to more than one line: gpui would paint the rest past the box', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../ui/panel.rfwtxt'), 'utf8');
+  const clamped = src.split('\n').filter((l) => /\bText\(/.test(l) && /maxLines: (?:[2-9]|args\.)/.test(l));
+  assert.deepEqual(clamped, []);
 });

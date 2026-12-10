@@ -435,3 +435,10 @@ test('sessions_ask_manager that fails to type leaves no open question', async ()
   assert.match(r.content[0].text, /pty gone/);
   assert.equal(ctx.links.nodes[w].asking, undefined);
 });
+
+test('the obsolete sessions_card answers ok and does nothing, so old managers get no error', async () => {
+  const { handle } = require('../lib/tools');
+  const r = await handle('sessions_card', { tabId: 'x', state: 'done' }, {});
+  assert.ok(!r.isError);
+  assert.equal(r.content[0].text, '{"ignored":true}');
+});

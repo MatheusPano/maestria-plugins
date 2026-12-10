@@ -5,7 +5,8 @@ const reports = require('./reports');
 const { ALL } = require('./cards');
 
 const MAX_ROWS = 100;
-const GOAL_CHARS = 160;
+const GOAL_CHARS = 140;
+const REPLY_CHARS = 200;
 
 function dayLabel(day, today) {
   const date = `${reports.weekday(day)} ${reports.dm(reports.msOfDay(day))}`;
@@ -40,13 +41,20 @@ function rowOf(line, day) {
     by: [line.by, line.manager && !line.by.includes(line.manager) ? `gerente ${line.manager}` : '', resumed].filter(Boolean).join(' · '),
     goal: line.goal ? reports.cut(line.goal, GOAL_CHARS) : '',
     hasGoal: Boolean(line.goal),
-    reply: line.lastReply || line.note || '',
+    reply: reports.cut(line.lastReply || line.note || '', REPLY_CHARS),
     hasReply: Boolean(line.lastReply || line.note),
     facts,
     hasFacts: facts.length > 0,
     canResume: Boolean(line.sessionId),
     resume: `reopen:${day}:${line.id}`,
   };
+}
+
+/** The empty lane in words; [others] lines of the day belong to other managers and are filtered out. */
+function emptyText(today, others) {
+  const base = today ? 'Nenhuma conversa deste gerente terminou hoje ainda.' : 'Nenhuma conversa deste gerente terminou nesse dia.';
+  if (others) return `${base} ${others} de outros gerentes: veja em “todas”.`;
+  return today ? 'Nenhuma conversa terminou hoje ainda.' : 'Nenhuma conversa terminou nesse dia.';
 }
 
 /** The lane's data for [day] (null is today), only the lines of the manager [current] unless it is ALL. */
@@ -71,7 +79,7 @@ function view(store, { day = null, current = ALL, now = Date.now() } = {}) {
     hasCounts: counts.length > 0,
     rows,
     isEmpty: rows.length === 0,
-    empty: shown === today ? 'Nenhuma conversa terminou hoje ainda.' : 'Nenhuma conversa terminou nesse dia.',
+    empty: emptyText(shown === today, current === ALL ? 0 : all.length - lines.length),
     more: lines.length > MAX_ROWS ? `mostrando as ${MAX_ROWS} mais recentes de ${lines.length}` : '',
   };
 }

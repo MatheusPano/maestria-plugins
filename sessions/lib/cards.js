@@ -4,7 +4,7 @@
 
 const { colorOf, bare, isOpen } = require('./links');
 const { compact } = require('./usage');
-const { RESTING, PROMPT, plain, running, closable, agentsOf, commandsOf, behindOf, behind, stateOf, staleOf, redOf, prNumber } = require('./state');
+const { RESTING, PROMPT, plain, unwrap, running, closable, agentsOf, commandsOf, behindOf, behind, stateOf, staleOf, redOf, prNumber } = require('./state');
 
 const COLUMNS = [
   { state: 'yours', title: 'Sua vez', tone: 'red', empty: 'Ninguém esperando você.' },
@@ -35,7 +35,11 @@ const liveOf = (sessions) => new Map(sessions.filter(isOpen).map((s) => [s.id, s
 const ALL = '*';
 const FREE = 0xff8b8b8b;
 const oneLine = (text) => plain(text).replace(/\s+/g, ' ').trim();
-const SAID_CHARS = 400;
+const SAID_CHARS = 160;
+const REASON_CHARS = 120;
+const CONTEXT_CHARS = 200;
+/** [text] cut to [n] characters with an ellipsis: the panel does not clamp texts of more than one line. */
+const clip = (text, n) => (text.length > n ? `${text.slice(0, n - 1).trimEnd()}…` : text);
 
 /** "1.2M tokens/h · contexto 80k"; an idle tab shows only its context. */
 const tokensOf = (u) => (!u ? '' : [u.perHour ? `${compact(u.perHour)} tokens/h` : '', u.context ? `contexto ${compact(u.context)}` : ''].filter(Boolean).join(' · '));
@@ -82,10 +86,10 @@ function saidOf(st, s) {
   if (st.state === 'running') {
     if (behindOf(s)) return { label: 'agora', text: behind(s) };
     const tool = (s.activity && s.activity.lastTool) || (s.facts && s.facts.lastTool && s.facts.lastTool.line) || '';
-    return tool ? { label: 'agora', text: oneLine(tool).slice(0, SAID_CHARS) } : { label: '', text: '' };
+    return tool ? { label: 'agora', text: clip(oneLine(tool), SAID_CHARS) } : { label: '', text: '' };
   }
   const reply = oneLine(replyOf(s));
-  return reply ? { label: 'respondeu', text: reply.slice(0, SAID_CHARS) } : { label: '', text: '' };
+  return reply ? { label: 'respondeu', text: clip(reply, SAID_CHARS) } : { label: '', text: '' };
 }
 
 /** The data of the card [key] of the open tab [session]; [node] is its tree node, or a stand-in for a loose tab. */
@@ -109,7 +113,7 @@ function cardData({ key, node, session: s }, ui, now) {
     reason && reason.code === 'continue' && !reason.hibernated && { action: `nocontinue:${key}`, label: 'não continuar', icon: 'check' },
     st.state === 'yours' && closable(s) && { action: `close:${key}`, label: 'fechar a aba (vai para os relatórios)', icon: 'close' },
   ].filter(Boolean);
-  const writing = canWrite && Boolean(ui.writing && ui.writing[key]);
+  const suggestion = (!asks && s.promptSuggestion) || '';
   return {
     key,
     state: st.state,
@@ -122,9 +126,10 @@ function cardData({ key, node, session: s }, ui, now) {
     since: st.since || 0,
     red: Boolean(reason && reason.red),
     stale,
-    asked: oneLine(f.lastPrompt || (s.activity && s.activity.lastPrompt) || ''),
+    asked: oneLine(unwrap(f.lastPrompt || (s.activity && s.activity.lastPrompt) || '')),
     hasAsked: Boolean(f.lastPrompt || (s.activity && s.activity.lastPrompt)),
-    reason: reason ? reason.text : '',
+    resumed: f.resumedFrom ? (f.resumedFrom.outcome === 'reboot' ? 'retomada após reboot' : 'retomada') : '',
+    reason: reason ? clip(oneLine(reason.text), REASON_CHARS) : '',
     reasonCode: reason ? reason.code : '',
     reasonTone: reason && reason.red ? 'red' : 'faint',
     hasReason: Boolean(reason),
@@ -132,7 +137,7 @@ function cardData({ key, node, session: s }, ui, now) {
     said: said.text,
     hasSaid: Boolean(said.text),
     context: pending
-      ? `Resposta guardada${pending.length > 1 ? ` (${pending.length})` : ''} às ${clock(pending[0].at)}: “${pending[pending.length - 1].text}”. Vai para a aba quando ela sair do prompt.`
+      ? `Resposta guardada${pending.length > 1 ? ` (${pending.length})` : ''} às ${clock(pending[0].at)}: “${clip(oneLine(pending[pending.length - 1].text), CONTEXT_CHARS)}”. Vai para a aba quando ela sair do prompt.`
       : '',
     branch,
     commits,
@@ -141,17 +146,16 @@ function cardData({ key, node, session: s }, ui, now) {
     tokens: tokensOf(s.usage),
     canContinue: Boolean(reason && reason.code === 'continue'),
     canWrite,
-    writeLabel: st.state === 'yours' ? 'responder' : 'mensagem',
-    writing,
+    writing: canWrite,
     asks,
-    boxHint: asks ? 'responda aqui: vai para a aba quando ela sair da pergunta' : 'mensagem para a sessão',
+    boxHint: asks ? 'responda aqui: vai para a aba quando ela sair da pergunta' : suggestion ? `sugestão: ${oneLine(suggestion)}` : 'mensagem para a sessão',
     boxAct: asks ? `answer:${key}` : `message:${key}`,
     canPaste: !asks,
     input: `answer-${key}`,
     clear: (ui.clears && ui.clears[key]) || 0,
     canExpand: true,
-    suggestion: (!asks && s.promptSuggestion) || '',
-    hasSuggestion: !asks && Boolean(s.promptSuggestion),
+    suggestion,
+    hasSuggestion: Boolean(suggestion),
     images: ui.images && ui.images[key] ? `${ui.images[key]} ${ui.images[key] === 1 ? 'imagem' : 'imagens'} no prompt da aba` : '',
     hasImages: Boolean(ui.images && ui.images[key]),
     menu,
