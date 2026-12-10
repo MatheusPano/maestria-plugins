@@ -25,7 +25,8 @@ Persistência em `dataDir/pedidos.json`; histórico diário junto dos relatório
 Ferramenta MCP `pedidos_register({ items: [{title, text, kind, updates?: id}] })`, disponível a toda sessão.
 O gerente quebra a mensagem do William em pedidos; uma sessão que recebe mensagem direta registra ela mesma.
 Correção de um pedido existente passa `updates` em vez de criar outro. `pedidos_attach({id, session?, task?,
-pr?})` liga sessão, task e PR. O lembrete de registrar vem de um hook `UserPromptSubmit` curto (~30 tokens).
+pr?})` liga sessão, task e PR. O lembrete de registrar vem de um hook `UserPromptSubmit` curto (~30 tokens),
+instalado pelo plugin no `settings.json` do usuário (ADR-0010).
 
 ## Feito (ADR-0003)
 

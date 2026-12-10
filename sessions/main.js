@@ -27,6 +27,9 @@ const compact = require('./lib/compact');
 const modelOf = require('./lib/model');
 const usage = require('./lib/usage');
 const manager = require('./lib/manager');
+const { Pedidos } = require('./lib/pedidos');
+const { PedidoSync, wiboorTasks } = require('./lib/pedido-sync');
+const reminder = require('./lib/reminder');
 
 const MANAGER_BRIEF = [
   'Você é um gerente de sessões na Maestria. Divida o trabalho e delegue: abra uma sessão por frente com sessions_open',
@@ -67,6 +70,8 @@ const state = {
   reporter: null,
   revival: null,
   continuing: new Set(),
+  pedidos: null,
+  pedidoSync: null,
 };
 const PANEL = 'painel';
 const LEGACY_PANEL = 'painel:';
@@ -567,6 +572,8 @@ const ctx = ({ tabId, cwd }) => ({
   report: { close: endTab, undo: (h) => state.reporter.undo(h), summary: summaryOf },
   sent: state.sent,
   save,
+  pedidos: state.pedidos,
+  sync: state.pedidoSync,
   log: (...a) => mx.log(...a),
 });
 
@@ -577,6 +584,7 @@ mx.onRequest('initialize', (params) => {
   load();
   dropProofs(path.dirname(state.file));
   startReports();
+  startPedidos();
   return {};
 });
 
@@ -625,6 +633,29 @@ function startReports() {
   } catch (e) {
     mx.log('reports:', e.message);
   }
+}
+
+const PEDIDO_SETTLE_MS = 60 * 1000;
+
+/** Opens the pedidos (dataDir/pedidos.json), their Wiboor tasks and facts, and puts the UserPromptSubmit reminder in place. */
+function startPedidos() {
+  const dir = path.dirname(state.file);
+  const log = (...a) => mx.log(...a);
+  state.pedidos = new Pedidos({ file: path.join(dir, 'pedidos.json'), log });
+  state.pedidoSync = new PedidoSync({
+    pedidos: state.pedidos,
+    tasks: wiboorTasks(),
+    facts: state.reporter ? state.reporter.facts : facts({ exec }),
+    settings: () => ({ space: setting('pedidosSpace', 'Maestria'), executor: setting('pedidosExecutor', 'William') }),
+    log,
+  });
+  try {
+    const how = reminder.install();
+    if (how !== 'present') mx.log(`pedidos: reminder hook ${how} in ${reminder.settingsPath()}`);
+  } catch (e) {
+    mx.log('pedidos: reminder hook not installed:', e.message);
+  }
+  setInterval(() => state.pedidoSync.settle().catch((e) => mx.log('pedidos:', e.message)), PEDIDO_SETTLE_MS).unref();
 }
 
 mx.onNotification('settings.changed', ({ settings }) => {

@@ -7,6 +7,7 @@ const { typeInto } = require('./wake');
 const { RESTING, PROMPT, agentsOf, commandsOf, behindOf, behind, running, plain } = require('./cards');
 const { stateOf, ownedPrs } = require('./state');
 const modelOf = require('./model');
+const pedidoTools = require('./pedido-tools');
 
 const CONFIRM_STEPS = 20;
 const CONFIRM_STEP_MS = 250;
@@ -356,6 +357,7 @@ const HANDLERS = {
   sessions_close: (a, ctx) => each(a, ctx, close),
   sessions_ask_manager: askManager,
   sessions_card: async () => ok({ ignored: true }),
+  ...Object.fromEntries(Object.entries(pedidoTools.HANDLERS).map(([name, fn]) => [name, async (a, ctx) => ok(await fn(a, ctx))])),
 };
 
 async function handle(name, args, ctx) {
@@ -365,7 +367,7 @@ async function handle(name, args, ctx) {
     return await fn(args || {}, ctx);
   } catch (e) {
     const msg = e && e.message ? e.message : String(e);
-    if (!(e instanceof ToolError) && ctx.log) ctx.log(`ferramenta ${name} falhou:`, msg);
+    if (!(e instanceof ToolError) && !(e instanceof pedidoTools.PedidoError) && ctx.log) ctx.log(`ferramenta ${name} falhou:`, msg);
     return fail(msg);
   }
 }

@@ -9,6 +9,7 @@ const Module = require('module');
 
 const root = path.join(__dirname, '..');
 process.env.WIBOOR_CONFIG = path.join(os.tmpdir(), 'sessions-test-no-wiboor.json');
+process.env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-claude-'));
 
 /** A fake gh first in PATH: `gh pr view <url> --json ...` prints the state written for that url in GH_FAKE, else fails. */
 const fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-gh-'));
