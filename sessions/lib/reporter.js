@@ -21,7 +21,15 @@ function identity(links, tabId) {
   if (!node) return { key: null, root: null, manager: '', mark: '', color: null, isManager: false, inTree: false };
   const root = links.rootOf(key);
   const top = links.nodes[root];
-  return { key, root, manager: top ? bare(top.name) : '', mark: colorOf(node.color).mark, color: node.color, isManager: Boolean(node.manager), inTree: Boolean(node.parent || node.manager) };
+  return {
+    key,
+    root,
+    manager: top ? bare(top.name) : '',
+    mark: colorOf(node.color).mark,
+    color: node.color,
+    isManager: Boolean(node.manager),
+    inTree: Boolean(node.parent || node.manager),
+  };
 }
 
 /** What the board shows from the facts: a change repaints it. */
@@ -37,7 +45,17 @@ class Reporter {
    * [store] a ReportStore; [links]() the tree; [readReply](sessionId, cwd); [tokens](sessionId, cwd) async total;
    * [facts] from lib/facts; [btime]() the machine's boot time in ms; [changed]() asks for a repaint.
    */
-  constructor({ store, links, readReply = () => null, tokens = async () => 0, facts = null, btime = () => null, now = Date.now, changed = () => {}, log = () => {} }) {
+  constructor({
+    store,
+    links,
+    readReply = () => null,
+    tokens = async () => 0,
+    facts = null,
+    btime = () => null,
+    now = Date.now,
+    changed = () => {},
+    log = () => {},
+  }) {
     Object.assign(this, { store, links, readReply, tokens, facts, btime, now, changed, log });
     this.drafts = store.loadLive();
     for (const d of Object.values(this.drafts)) {
@@ -191,7 +209,8 @@ class Reporter {
     let persist = reports.applyHook(d, name, p, this.now(), { byUser }) || created;
     if (name === 'Stop' || name === 'StopFailure') {
       persist = this.takeReply(d, this.readReply(sessionId, d.cwd)) || persist;
-      if (p.last_assistant_message) persist = this.takeReply(d, { text: p.last_assistant_message, at: this.now(), links: linksIn([], p.last_assistant_message) }) || persist;
+      if (p.last_assistant_message)
+        persist = this.takeReply(d, { text: p.last_assistant_message, at: this.now(), links: linksIn([], p.last_assistant_message) }) || persist;
       this.refreshFacts(d);
     }
     if (persist || this.now() - this.savedAt > SAVE_EVERY) this.save();
@@ -287,7 +306,11 @@ class Reporter {
     this.dying.delete(d.sessionId);
     const byUser = reports.CLEAN_END.has(d.endReason) || (vanished && this.seen.has(d.sessionId));
     if (byUser) return { line: this.finish(d, { outcome: reports.closedOutcome(d), end: now, by: 'você, na aba' }), closed: tabGone, key: d.key };
-    return { line: this.finish(d, { ...reports.deathOf(d, this.btime()), end: Math.max(d.seenAt || 0, d.lastEventAt || 0) || now }), closed: false, key: d.key };
+    return {
+      line: this.finish(d, { ...reports.deathOf(d, this.btime()), end: Math.max(d.seenAt || 0, d.lastEventAt || 0) || now }),
+      closed: false,
+      key: d.key,
+    };
   }
 
   /**
@@ -351,7 +374,11 @@ class Reporter {
         task ? this.facts.task(task) : null,
       ]);
       if (commits) out.commits = commits;
-      out.prs = (x.prs || []).map((p, i) => (prStates[i] ? { ...p, state: prStates[i].state, ci: prStates[i].ci, ...(prStates[i].head ? { head: prStates[i].head } : {}) } : { ...p, state: p.state || null }));
+      out.prs = (x.prs || []).map((p, i) =>
+        prStates[i]
+          ? { ...p, state: prStates[i].state, ci: prStates[i].ci, ...(prStates[i].head ? { head: prStates[i].head } : {}) }
+          : { ...p, state: p.state || null },
+      );
       if (taskState) out.taskState = taskState;
     }
     if (x.sessionId) {
@@ -372,7 +399,10 @@ class Reporter {
         if (!live) return;
         const before = factsKey(live);
         if (f.commits) live.commits = f.commits;
-        if (f.prs) live.prs = f.prs.map((p, i) => ((live.prs[i] && live.prs[i].own) || (p.head && p.head === live.branch) ? { ...p, own: true } : p)).concat(live.prs.slice(f.prs.length));
+        if (f.prs)
+          live.prs = f.prs
+            .map((p, i) => ((live.prs[i] && live.prs[i].own) || (p.head && p.head === live.branch) ? { ...p, own: true } : p))
+            .concat(live.prs.slice(f.prs.length));
         if (f.taskState && live.task) live.task = { ...live.task, state: f.taskState };
         if (f.tokens) live.tokens = f.tokens;
         this.save();
@@ -415,7 +445,10 @@ class Reporter {
     if (!tabId) return false;
     if (this.endedTabs.has(tabId)) return true;
     const since = reports.shiftDay(reports.dayOf(this.now()), -ENDED_TAB_DAYS);
-    return this.store.days().filter((day) => day >= since).some((day) => this.store.readDay(day).some((l) => l.tabId === tabId));
+    return this.store
+      .days()
+      .filter((day) => day >= since)
+      .some((day) => this.store.readDay(day).some((l) => l.tabId === tabId));
   }
 
   todayCount() {

@@ -19,23 +19,36 @@ test('the doctor finds a closed manager with open sessions, a closed session lef
   l.nodes[boss].sessionId = 's-boss';
   l.add({ tabId: 'k', parent: boss, name: 'filha' });
   const empty = l.add({ tabId: 'sumiu', parent: boss, name: 'vazia' });
-  const sessions = [{ id: 'k', kind: 'claude', title: 'filha', status: 'idle', sessionId: 's-k' }, { id: 'solta', kind: 'claude', title: 'sem hooks', status: 'unknown' }];
+  const sessions = [
+    { id: 'k', kind: 'claude', title: 'filha', status: 'idle', sessionId: 's-k' },
+    { id: 'solta', kind: 'claude', title: 'sem hooks', status: 'unknown' },
+  ];
   const found = diagnose(l, sessions, { dataDir, now: NOW });
-  assert.deepEqual(found.map((f) => [f.fix, Boolean(f.auto)]), [
-    [`resume:${boss}`, false],
-    [`forget:${empty}`, true],
-    ['', false],
-    ['sweep:broken', true],
-  ]);
+  assert.deepEqual(
+    found.map((f) => [f.fix, Boolean(f.auto)]),
+    [
+      [`resume:${boss}`, false],
+      [`forget:${empty}`, true],
+      ['', false],
+      ['sweep:broken', true],
+    ],
+  );
   assert.match(found[0].title, /"tarefas" está fechado e tem 1 sessão aberta/);
   assert.match(found[1].title, /"vazia" fechou e ficou na árvore/);
   assert.match(found[2].detail, /"sem hooks"/);
-  assert.equal(found.some((f) => /cart(ão|ões)/.test(f.title + f.detail)), false, 'nothing about the old cards');
+  assert.equal(
+    found.some((f) => /cart(ão|ões)/.test(f.title + f.detail)),
+    false,
+    'nothing about the old cards',
+  );
   const r = report(found, l, sessions);
   assert.deepEqual([r.summary, r.counts, r.canFixAll, r.fixAllLabel], ['4 coisas para olhar', '3 sessões na árvore, 1 abertas', true, 'arrumar 2 automáticas']);
   assert.equal(sweep('proof', dataDir), 0, 'the proof images are gone since 2.0.0: nothing to sweep');
   assert.equal(sweep('broken', dataDir), 1);
-  assert.deepEqual(diagnose(l, sessions, { dataDir, now: NOW }).map((f) => f.fix), [`resume:${boss}`, `forget:${empty}`, '']);
+  assert.deepEqual(
+    diagnose(l, sessions, { dataDir, now: NOW }).map((f) => f.fix),
+    [`resume:${boss}`, `forget:${empty}`, ''],
+  );
 });
 
 test('a live tab working with its hooks quiet for over 10 min is flagged: state cannot be deduced; a tool inside an open turn, a hibernated or exited tab is not', () => {
@@ -62,7 +75,10 @@ test('a live tab working with its hooks quiet for over 10 min is flagged: state 
   assert.equal(found[0].title, '3 conversas vivas sem hooks há mais de 10 min');
   assert.match(found[0].detail, /^"calada", "ferramenta", "n"\./);
   assert.match(found[0].detail, /não dá para deduzir o estado/);
-  assert.equal(diagnose(l, sessions, { now: NOW - 5 * MIN }).some((f) => /sem hooks há mais de 10 min/.test(f.title)), false);
+  assert.equal(
+    diagnose(l, sessions, { now: NOW - 5 * MIN }).some((f) => /sem hooks há mais de 10 min/.test(f.title)),
+    false,
+  );
 });
 
 test('gerente fechado sem sessionId não oferece retomar; árvore em dia diz "Tudo certo."', () => {
@@ -70,7 +86,10 @@ test('gerente fechado sem sessionId não oferece retomar; árvore em dia diz "Tu
   const boss = l.add({ tabId: 'fechado', name: 'g', manager: true });
   l.add({ tabId: 'k', parent: boss, name: 'k' });
   const found = diagnose(l, [{ id: 'k', kind: 'claude', title: 'k', status: 'idle', sessionId: 's' }], { now: NOW });
-  assert.deepEqual(found.map((f) => f.fix), ['']);
+  assert.deepEqual(
+    found.map((f) => f.fix),
+    [''],
+  );
   assert.match(found[0].detail, /não dá pra retomar/);
   const ok = new Links({}, () => NOW);
   ok.add({ tabId: 'g', name: 'g', manager: true });

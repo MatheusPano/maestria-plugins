@@ -106,7 +106,10 @@ class ReportStore {
     const day = dayOf(line.end);
     const lines = this.readDay(day);
     if (!lines.some((l) => l.id === line.id)) return;
-    this.writeDay(day, lines.filter((l) => l.id !== line.id));
+    this.writeDay(
+      day,
+      lines.filter((l) => l.id !== line.id),
+    );
     if (this.index && line.sessionId && (this.index.get(line.sessionId) || {}).id === line.id) {
       this.index = null;
     }

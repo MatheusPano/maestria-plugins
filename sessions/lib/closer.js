@@ -32,7 +32,10 @@ function notice(closed) {
   if (closed.length === 1) return { title: `${closed[0].name} concluída, aba fechada`, body: 'Está nos relatórios do painel, com retomar.' };
   const names = closed.map((c) => c.name);
   const shown = names.slice(0, 5).join(', ');
-  return { title: `${closed.length} sessões concluídas, abas fechadas`, body: names.length > 5 ? `${shown} e mais ${names.length - 5}. Estão nos relatórios do painel.` : `${shown}. Estão nos relatórios do painel.` };
+  return {
+    title: `${closed.length} sessões concluídas, abas fechadas`,
+    body: names.length > 5 ? `${shown} e mais ${names.length - 5}. Estão nos relatórios do painel.` : `${shown}. Estão nos relatórios do painel.`,
+  };
 }
 
 module.exports = { due, notice, endedHere };

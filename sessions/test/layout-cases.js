@@ -19,7 +19,15 @@ const VARIANTS = [
   ['prompt', { status: 'waitingPermission', needsYou: true }, { lastPrompt: LONG }],
   ['continue', { interrupted: { cause: 'reboot', at: min(3), text: `interrompida pelo reboot de 05/12 12:39 — continuar? ${LONG}` } }, { lastPrompt: WORDS }],
   ['error', {}, { error: { text: `${LONG} ${WORDS}`, at: min(2) }, lastPrompt: WORDS }],
-  ['pr', { branch: `feature/TASK#96437-${LONG}` }, { prs: [PR(149, 'OPEN', 'running'), PR(150, 'MERGED', 'ok'), PR(151, 'CLOSED', 'failed'), PR(15200, 'OPEN', 'none')], commits: { hashes: Array(120).fill('a'), unpushed: Array(37).fill('a') }, lastPrompt: LONG }],
+  [
+    'pr',
+    { branch: `feature/TASK#96437-${LONG}` },
+    {
+      prs: [PR(149, 'OPEN', 'running'), PR(150, 'MERGED', 'ok'), PR(151, 'CLOSED', 'failed'), PR(15200, 'OPEN', 'none')],
+      commits: { hashes: Array(120).fill('a'), unpushed: Array(37).fill('a') },
+      lastPrompt: LONG,
+    },
+  ],
   ['done', {}, { task: { number: 'TASK#96437', state: 'FINISHED' }, lastPrompt: WORDS }],
   ['question', { reply: { text: `${WORDS}\n${LONG}?`, at: min(9) } }, { lastPrompt: LONG }],
   ['turn', { reply: { text: `## ${LONG}\n${WORDS}`, at: min(12) } }, { lastPrompt: LONG }],
@@ -43,9 +51,26 @@ function cases() {
     if (flags.writing) ui.writing[k] = true;
     if (flags.images) ui.images[k] = flags.images;
     if (flags.pending) l.nodes[k].pending = [{ text: WORDS, at: min(1) }];
-    sessions.push({ id: name, kind: 'claude', title: `▲ [S] TASK#96437 ${name} ${LONG}`, status: 'idle', sessionId: `s-${name}`, cwd: '/r', ...extra, facts: { prs: [], lastEventAt: min(5), ...facts } });
+    sessions.push({
+      id: name,
+      kind: 'claude',
+      title: `▲ [S] TASK#96437 ${name} ${LONG}`,
+      status: 'idle',
+      sessionId: `s-${name}`,
+      cwd: '/r',
+      ...extra,
+      facts: { prs: [], lastEventAt: min(5), ...facts },
+    });
   }
-  sessions.push({ id: 'stale', kind: 'claude', title: `${LONG} parada`, status: 'idle', sessionId: 's-stale', reply: { text: WORDS, at: min(60 * 30) }, facts: { prs: [PR(7, 'OPEN', 'ok')], lastEventAt: min(60 * 30) } });
+  sessions.push({
+    id: 'stale',
+    kind: 'claude',
+    title: `${LONG} parada`,
+    status: 'idle',
+    sessionId: 's-stale',
+    reply: { text: WORDS, at: min(60 * 30) },
+    facts: { prs: [PR(7, 'OPEN', 'ok')], lastEventAt: min(60 * 30) },
+  });
   l.add({ tabId: 'stale', parent: g, name: 'stale' });
   const b = board(l, g, sessions, ui, NOW);
   const all = board(l, ALL, sessions, ui, NOW);
@@ -56,7 +81,10 @@ function cases() {
 function reportsLane() {
   const lines = Object.keys(reports.OUTCOMES).map((outcome, i) => {
     const draft = {
-      ...reports.draftOf({ sessionId: `s-${outcome}`, tabId: `t-${outcome}`, name: `TASK#96437 ${outcome} ${LONG}`, cwd: '/r', branch: `feature/${LONG}` }, min(300)),
+      ...reports.draftOf(
+        { sessionId: `s-${outcome}`, tabId: `t-${outcome}`, name: `TASK#96437 ${outcome} ${LONG}`, cwd: '/r', branch: `feature/${LONG}` },
+        min(300),
+      ),
       goal: `${LONG} ${WORDS}`,
       lastReply: `${WORDS} ${LONG}`,
       prs: [PR(149, 'OPEN', 'running'), PR(150, 'MERGED', 'ok')],
@@ -65,7 +93,10 @@ function reportsLane() {
       manager: `gerente ${LONG}`,
       mark: '▲',
     };
-    return { ...reports.lineOf(draft, { end: min(i * 10), outcome, midTurn: i % 2 === 0, rebootAt: min(i), by: `você, removendo o gerente ${LONG}` }), resumedAt: [min(1), min(2)] };
+    return {
+      ...reports.lineOf(draft, { end: min(i * 10), outcome, midTurn: i % 2 === 0, rebootAt: min(i), by: `você, removendo o gerente ${LONG}` }),
+      resumedAt: [min(1), min(2)],
+    };
   });
   return reportView.view({ readDay: () => lines }, { now: NOW });
 }
@@ -83,10 +114,27 @@ function treeRows() {
   ];
   for (const [name, extra, facts] of VARIANTS) {
     l.add({ tabId: name, parent: deep, name });
-    sessions.push({ id: name, kind: 'claude', title: `▲ [S] TASK#96439 ${name} ${LONG}`, status: 'idle', sessionId: `s-${name}`, cwd: '/r', ...extra, facts: { prs: [], lastEventAt: min(59), ...facts } });
+    sessions.push({
+      id: name,
+      kind: 'claude',
+      title: `▲ [S] TASK#96439 ${name} ${LONG}`,
+      status: 'idle',
+      sessionId: `s-${name}`,
+      cwd: '/r',
+      ...extra,
+      facts: { prs: [], lastEventAt: min(59), ...facts },
+    });
   }
   l.add({ tabId: 'stale', parent: deep, name: 'stale' });
-  sessions.push({ id: 'stale', kind: 'claude', title: `${LONG} parada`, status: 'idle', sessionId: 's-stale', reply: { text: WORDS, at: min(60 * 24 * 40) }, facts: { prs: [PR(7, 'OPEN', 'ok')], lastEventAt: min(60 * 24 * 40) } });
+  sessions.push({
+    id: 'stale',
+    kind: 'claude',
+    title: `${LONG} parada`,
+    status: 'idle',
+    sessionId: 's-stale',
+    reply: { text: WORDS, at: min(60 * 24 * 40) },
+    facts: { prs: [PR(7, 'OPEN', 'ok')], lastEventAt: min(60 * 24 * 40) },
+  });
   l.add({ tabId: 'gone', parent: deep, name: `fechada ${LONG}` });
   l.nodes[l.add({ tabId: 'cut', parent: deep, name: `cortada ${LONG}` })].busy = true;
   const ui = { staleMs: 24 * 3600 * 1000, unfoldedStale: { [deep]: true }, parked: 12345, closeDays: 7, reportsToday: 1234 };

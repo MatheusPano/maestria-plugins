@@ -5,7 +5,10 @@ const SENT_MS = 10 * 60 * 1000;
 /** Claude Code runs a slash command without a prompt hook: after this long it counts as delivered. */
 const SLASH_MS = 3 * 1000;
 const isSlash = (text) => /^\/[a-z][\w:-]*(\s|$)/i.test(text);
-const norm = (text) => String(text || '').replace(/\s+/g, ' ').trim();
+const norm = (text) =>
+  String(text || '')
+    .replace(/\s+/g, ' ')
+    .trim();
 const { unwrap } = require('./state');
 /** The text as you wrote it: without the pasted image marks or the envelope Claude Code puts around pasted text. */
 const typed = (text) => norm(unwrap(text).replace(/\[Image #\d+\]\s*/g, ''));
@@ -48,7 +51,10 @@ class Sent {
       const i = list.findIndex((m) => m.text === said);
       if (i >= 0) {
         const [m] = list.splice(i, 1);
-        this.delivered = [...this.delivered.filter((d) => this.now() - d.deliveredAt < SENT_MS), { tabId: id || tabId, text: m.text, at: m.at, deliveredAt: this.now() }];
+        this.delivered = [
+          ...this.delivered.filter((d) => this.now() - d.deliveredAt < SENT_MS),
+          { tabId: id || tabId, text: m.text, at: m.at, deliveredAt: this.now() },
+        ];
       }
       this.byTab.set(id, list);
       if (i >= 0) return true;
@@ -59,7 +65,10 @@ class Sent {
   /** The session took [text], sent to [tabId] at or after [since], as a prompt. */
   wasDelivered(tabId, text, since) {
     const said = norm(text);
-    return this.delivered.some((d) => d.tabId === tabId && d.text === said && d.at >= since) || (this.byTab.get(tabId) || []).some((m) => m.text === said && m.at >= since && this.ran(m));
+    return (
+      this.delivered.some((d) => d.tabId === tabId && d.text === said && d.at >= since) ||
+      (this.byTab.get(tabId) || []).some((m) => m.text === said && m.at >= since && this.ran(m))
+    );
   }
 
   /** A slash command the plugin submitted that had time to run. */
@@ -73,7 +82,9 @@ class Sent {
     return {
       queued: (this.byTab.get(tabId) || []).filter((m) => fresh(m) && m.text && !m.typed && !this.ran(m)).map((m) => ({ text: m.text, at: m.at })),
       delivered: [
-        ...this.delivered.filter((m) => m.tabId === tabId && this.now() - m.deliveredAt < SENT_MS).map(({ text, at, deliveredAt }) => ({ text, at, deliveredAt })),
+        ...this.delivered
+          .filter((m) => m.tabId === tabId && this.now() - m.deliveredAt < SENT_MS)
+          .map(({ text, at, deliveredAt }) => ({ text, at, deliveredAt })),
         ...(this.byTab.get(tabId) || []).filter((m) => fresh(m) && this.ran(m)).map((m) => ({ text: m.text, at: m.at, deliveredAt: m.at + SLASH_MS })),
       ],
     };

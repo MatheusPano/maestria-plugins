@@ -10,7 +10,10 @@ function setup(status, extra = {}) {
   const g = l.add({ tabId: 'g', name: 'g', manager: true });
   const k = l.add({ tabId: 'w', parent: g, name: 'w' });
   const calls = [];
-  const sessions = [{ id: 'g', title: 'g' }, { id: 'w', title: '▲ TASK#1 w', status, statusLabel: status, ...extra }];
+  const sessions = [
+    { id: 'g', title: 'g' },
+    { id: 'w', title: '▲ TASK#1 w', status, statusLabel: status, ...extra },
+  ];
   const env = { links: l, sessions, now: 5, request: async (m, p) => calls.push({ m, p }) };
   return { l, g, k, calls, env };
 }
@@ -53,12 +56,18 @@ test('sessão fechada com o gerente também indisponível: recusa', async () => 
 
 test('sessão hibernada: acorda e responde a ela; se acordar numa pergunta, a resposta vai pro gerente', async () => {
   const wait = { sleep: async () => {} };
-  for (const [woke, to, via] of [['ready', 'w', 'terminal'], ['waitingPermission', 'g', 'manager']]) {
+  for (const [woke, to, via] of [
+    ['ready', 'w', 'terminal'],
+    ['waitingPermission', 'g', 'manager'],
+  ]) {
     const { k, calls, env } = setup('ready', { hibernated: true, exited: true });
     const list = async () => [env.sessions[0], { id: 'w', title: '▲ TASK#1 w', status: woke }];
     const r = await deliver(k, 'B', { ...env, list, wait });
     assert.equal(r.via, via, woke);
-    assert.deepEqual(calls.map((c) => c.m), ['session.wake', 'terminal.sendText']);
+    assert.deepEqual(
+      calls.map((c) => c.m),
+      ['session.wake', 'terminal.sendText'],
+    );
     assert.equal(calls[1].p.tabId, to);
   }
 });
@@ -72,9 +81,16 @@ test('com a aba num prompt as respostas entram na fila, na ordem, e vão juntas 
   const { l, k, calls, env } = setup('waitingPermission');
   assert.deepEqual(await deliver(k, 'A: sim', { ...env, boot: 'b1' }), { via: 'pending', title: 'TASK#1 w' });
   env.sessions[1] = { ...env.sessions[1], status: 'idle' };
-  assert.equal((await deliver(k, 'e roda os testes', { ...env, boot: 'b1', message: true })).via, 'pending', 'com fila, a nova entra atrás mesmo com a aba parada');
+  assert.equal(
+    (await deliver(k, 'e roda os testes', { ...env, boot: 'b1', message: true })).via,
+    'pending',
+    'com fila, a nova entra atrás mesmo com a aba parada',
+  );
   assert.deepEqual(calls, []);
-  assert.deepEqual(l.nodes[k].pending.map((p) => p.text), ['A: sim', 'e roda os testes']);
+  assert.deepEqual(
+    l.nodes[k].pending.map((p) => p.text),
+    ['A: sim', 'e roda os testes'],
+  );
 
   const at = (status, extra = {}) => {
     env.sessions[1] = { ...env.sessions[1], status, focused: false, ...extra };
@@ -107,9 +123,17 @@ test('vai pro gerente: aba fechada (confirmada), mais de 1 h no prompt, ou o plu
     const { l, k, calls, env } = setup(status, tab);
     l.nodes[k].pending = [{ text: 'Aprovado.', at: 5, ...pend }];
     const out = await flushOf(env, { now, closed: () => name === 'fechada' });
-    assert.deepEqual(out.map((o) => o.via), ['manager'], name);
+    assert.deepEqual(
+      out.map((o) => o.via),
+      ['manager'],
+      name,
+    );
     assert.equal(calls[0].p.tabId, 'g', name);
-    assert.equal(calls[0].p.text, `[resposta do usuário no cartão de ${name === 'fechada' ? 'w' : 'TASK#1 w'}, guardada às ${String(new Date(5).getHours()).padStart(2, '0')}:${String(new Date(5).getMinutes()).padStart(2, '0')} (${why})] Aprovado.`, name);
+    assert.equal(
+      calls[0].p.text,
+      `[resposta do usuário no cartão de ${name === 'fechada' ? 'w' : 'TASK#1 w'}, guardada às ${String(new Date(5).getHours()).padStart(2, '0')}:${String(new Date(5).getMinutes()).padStart(2, '0')} (${why})] Aprovado.`,
+      name,
+    );
   }
   const { l, k, calls, env } = setup('idle', { exited: true });
   l.nodes[k].pending = [{ text: 'x', at: 5, boot: 'b1' }];
@@ -120,16 +144,22 @@ test('vai pro gerente: aba fechada (confirmada), mais de 1 h no prompt, ou o plu
 test('reiniciou com a aba já parada: vai pra aba; sem gerente que receba, vai pra aba se puder ou é descartada', async () => {
   let { l, k, calls, env } = setup('idle');
   l.nodes[k].pending = [{ text: 'x', at: 5, boot: 'velho' }];
-  assert.deepEqual((await flushOf(env)).map((o) => o.via), ['terminal']);
+  assert.deepEqual(
+    (await flushOf(env)).map((o) => o.via),
+    ['terminal'],
+  );
   assert.equal(calls[0].p.tabId, 'w');
 
   ({ l, k, calls, env } = setup('waitingPermission'));
   env.sessions[0] = { ...env.sessions[0], exited: true };
   l.nodes[k].pending = [{ text: 'x', at: 5, boot: 'velho' }];
-  assert.deepEqual((await flushOf(env)).map((o) => o.via), ['dropped']);
+  assert.deepEqual(
+    (await flushOf(env)).map((o) => o.via),
+    ['dropped'],
+  );
   assert.deepEqual([calls, l.nodes[k].pending], [[], undefined]);
 
-  ({ l, k, calls, env } = setup('waitingPermission'));
+  ({ l, k, env } = setup('waitingPermission'));
   env.sessions[0] = { ...env.sessions[0], status: 'waitingAnswer' };
   l.nodes[k].pending = [{ text: 'x', at: 5, boot: 'velho' }];
   assert.deepEqual(await flushOf(env), [], 'gerente aberto mas num prompt: espera');

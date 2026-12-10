@@ -15,11 +15,42 @@ const board = cases();
 
 /** One lane per card, so each variant is measured on its own, then every lane whole. */
 const lanes = () => [
-  ...board.cols.flatMap((col) => [...col.cards, ...col.staleCards].map((c) => ({ name: `${col.state} ${c.reasonCode || 'running'} ${c.title.split(' ')[0]}`, col: { ...col, cards: [c], staleCards: [], stale: '' }, card: c }))),
+  ...board.cols.flatMap((col) =>
+    [...col.cards, ...col.staleCards].map((c) => ({
+      name: `${col.state} ${c.reasonCode || 'running'} ${c.title.split(' ')[0]}`,
+      col: { ...col, cards: [c], staleCards: [], stale: '' },
+      card: c,
+    })),
+  ),
   ...board.cols.map((col) => ({ name: `${col.state} whole`, col })),
 ];
 
-const CORE = new Set(['Align', 'Center', 'Column', 'Container', 'Expanded', 'Flexible', 'Padding', 'Rotation', 'Row', 'SingleChildScrollView', 'SizedBox', 'Spacer', 'Stack', 'Text', 'Wrap', 'Glyph', 'IconButton', 'Tooltip', 'Pressable', 'MenuButton', 'TextInput', 'Picture', 'KeyListener', 'Markdown']);
+const CORE = new Set([
+  'Align',
+  'Center',
+  'Column',
+  'Container',
+  'Expanded',
+  'Flexible',
+  'Padding',
+  'Rotation',
+  'Row',
+  'SingleChildScrollView',
+  'SizedBox',
+  'Spacer',
+  'Stack',
+  'Text',
+  'Wrap',
+  'Glyph',
+  'IconButton',
+  'Tooltip',
+  'Pressable',
+  'MenuButton',
+  'TextInput',
+  'Picture',
+  'KeyListener',
+  'Markdown',
+]);
 
 test('every widget the panel calls is defined in the library or comes with the app, and none is left unused', () => {
   const called = new Set();
@@ -29,13 +60,29 @@ test('every widget the panel calls is defined in the library or comes with the a
     for (const v of Object.values(n)) (Array.isArray(v) ? v : [v]).forEach(visit);
   };
   Object.values(LIB).forEach(visit);
-  assert.deepEqual([...called].filter((w) => !LIB[w] && !CORE.has(w)), []);
-  assert.deepEqual(Object.keys(LIB).filter((w) => !called.has(w)), ['root', 'detail', 'image', 'doctor', 'cleanup'], 'only the roots main.js opens');
+  assert.deepEqual(
+    [...called].filter((w) => !LIB[w] && !CORE.has(w)),
+    [],
+  );
+  assert.deepEqual(
+    Object.keys(LIB).filter((w) => !called.has(w)),
+    ['root', 'detail', 'image', 'doctor', 'cleanup'],
+    'only the roots main.js opens',
+  );
 });
 
 test('every card variant is in the layout cases: each Sua vez reason, Rodando, the write box, a stale one', () => {
   const cards = board.cols.flatMap((c) => [...c.cards, ...c.staleCards]);
-  assert.deepEqual([...new Set(cards.map((c) => c.reasonCode || 'running'))].sort(), ['continue', 'done', 'error', 'pr', 'prompt', 'question', 'running', 'turn']);
+  assert.deepEqual([...new Set(cards.map((c) => c.reasonCode || 'running'))].sort(), [
+    'continue',
+    'done',
+    'error',
+    'pr',
+    'prompt',
+    'question',
+    'running',
+    'turn',
+  ]);
   assert.ok(cards.some((c) => c.writing && c.canPaste && c.hasSuggestion && c.hasImages));
   assert.ok(cards.some((c) => c.writing && c.asks));
   assert.ok(cards.some((c) => c.context));
@@ -62,7 +109,8 @@ test('the card at 220 px: the title ellipsizes, the badge and the buttons wrap, 
       const a = n.a;
       if (!trail.includes('SingleChildScrollView')) return;
       if (typeof a.width === 'number') assert.ok(a.width <= COLUMN, `${lane.name}: ${n.w} width ${a.width}`);
-      if (n.w === 'Text' && a.overflow === 'ellipsis') assert.notEqual(trail[trail.length - 2], 'Wrap', `${lane.name}: an ellipsized Wrap item gets no width in gpui`);
+      if (n.w === 'Text' && a.overflow === 'ellipsis')
+        assert.notEqual(trail[trail.length - 2], 'Wrap', `${lane.name}: an ellipsized Wrap item gets no width in gpui`);
       if (n.w === 'Text' && a.text === lane.card.title) {
         found.title = true;
         assert.deepEqual([a.maxLines, a.overflow], [1, 'ellipsis'], lane.name);
@@ -90,9 +138,19 @@ test('the card at 220 px: the title ellipsizes, the badge and the buttons wrap, 
 
 test('the check bites: a title out of its Flexible or the buttons in a Row overflow the column', () => {
   const lane = lanes().find((x) => x.card && x.card.reasonCode === 'pr');
-  const rigidTitle = parse(SOURCE.replace(/Flexible\(\s*child: Pressable\(\s*radius: 4\.0,\s*onTap: event "act" \{ a: args\.c\.acts\.detail \},/, 'SizedBox(child: Pressable(radius: 4.0, onTap: event "act" { a: args.c.acts.detail },'));
+  const rigidTitle = parse(
+    SOURCE.replace(
+      /Flexible\(\s*child: Pressable\(\s*radius: 4\.0,\s*onTap: event "act" \{ a: args\.c\.acts\.detail \},/,
+      'SizedBox(child: Pressable(radius: 4.0, onTap: event "act" { a: args.c.acts.detail },',
+    ),
+  );
   assert.ok(minWidth(expand(rigidTitle, 'Lane', { col: lane.col }, DATA)) > COLUMN);
-  const rowButtons = parse(SOURCE.replace(/widget Buttons = Padding\(\s*padding: \[0\.0, 10\.0, 0\.0, 0\.0\],\s*child: Wrap\(/, 'widget Buttons = Padding(padding: [0.0, 10.0, 0.0, 0.0], child: Row('));
+  const rowButtons = parse(
+    SOURCE.replace(
+      /widget Buttons = Padding\(\s*padding: \[0\.0, 10\.0, 0\.0, 0\.0\],\s*child: Wrap\(/,
+      'widget Buttons = Padding(padding: [0.0, 10.0, 0.0, 0.0], child: Row(',
+    ),
+  );
   const cut = lanes().find((x) => x.card && x.card.canContinue);
   assert.ok(minWidth(expand(rowButtons, 'Lane', { col: cut.col }, DATA)) > COLUMN);
 });
@@ -117,13 +175,20 @@ function rowRigid(it) {
 const SIDEBAR = 248 - 24;
 const TITLE_ROOM = 40;
 
-test('at the side bar\'s minimum width every tree row fits: rigid parts leave room for the title, which truncates', () => {
+test("at the side bar's minimum width every tree row fits: rigid parts leave room for the title, which truncates", () => {
   const { blocks, variants } = treeRows();
   const lists = blocks.filter((b) => b.type === 'list');
-  assert.ok(lists.every((b) => b.flat), 'flat lists truncate the title and the subtitle');
+  assert.ok(
+    lists.every((b) => b.flat),
+    'flat lists truncate the title and the subtitle',
+  );
   const items = lists.flatMap((b) => b.items);
   const tree = lists[0].items;
-  for (const v of variants.filter((x) => !['writing', 'answering', 'pending'].includes(x))) assert.ok(tree.some((i) => i.title.includes(` ${v} `)), `no row for ${v}`);
+  for (const v of variants.filter((x) => !['writing', 'answering', 'pending'].includes(x)))
+    assert.ok(
+      tree.some((i) => i.title.includes(` ${v} `)),
+      `no row for ${v}`,
+    );
   assert.ok(tree.some((i) => i.action && i.action.startsWith('foldstale:')));
   assert.ok(tree.some((i) => /interrompida/.test(i.subtitle || '')));
   assert.ok(tree.some((i) => /^fechada/.test(i.subtitle || '')));

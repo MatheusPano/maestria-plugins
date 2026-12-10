@@ -9,7 +9,11 @@ const { liveOf } = require('./cards');
 const NAMES = 4;
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-const listed = (names) => names.slice(0, NAMES).map((n) => `"${n}"`).join(', ') + (names.length > NAMES ? ` e mais ${names.length - NAMES}` : '');
+const listed = (names) =>
+  names
+    .slice(0, NAMES)
+    .map((n) => `"${n}"`)
+    .join(', ') + (names.length > NAMES ? ` e mais ${names.length - NAMES}` : '');
 
 function filesIn(dir) {
   try {
@@ -38,7 +42,12 @@ function quietTabs(links, sessions, now) {
   });
 }
 
-const brokenCopies = (dataDir) => (dataDir ? filesIn(dataDir).filter((f) => f.startsWith('links.json.estragado-')).map((f) => path.join(dataDir, f)) : []);
+const brokenCopies = (dataDir) =>
+  dataDir
+    ? filesIn(dataDir)
+        .filter((f) => f.startsWith('links.json.estragado-'))
+        .map((f) => path.join(dataDir, f))
+    : [];
 
 /** O que está errado ou velho; [auto] diz o que "arrumar tudo" pode fazer sem perguntar. */
 function diagnose(links, sessions, { dataDir = null, now = Date.now() } = {}) {
@@ -62,7 +71,14 @@ function diagnose(links, sessions, { dataDir = null, now = Date.now() } = {}) {
       });
     }
     if (!open && !kids.length && n.parent) {
-      out.push({ tone: 'faint', title: `"${name(k)}" fechou e ficou na árvore`, detail: 'Só ocupa a árvore; sai sozinha em 3 dias.', fix: `forget:${k}`, fixLabel: 'esquecer', auto: true });
+      out.push({
+        tone: 'faint',
+        title: `"${name(k)}" fechou e ficou na árvore`,
+        detail: 'Só ocupa a árvore; sai sozinha em 3 dias.',
+        fix: `forget:${k}`,
+        fixLabel: 'esquecer',
+        auto: true,
+      });
     }
   }
   const silent = sessions.filter((s) => s.kind === 'claude' && !s.exited && !s.sessionId && s.status !== 'starting');

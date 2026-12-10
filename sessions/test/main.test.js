@@ -26,7 +26,11 @@ process.env.PATH = `${fakeBin}${path.delimiter}${process.env.PATH}`;
 const reportLines = (dataDir) => {
   const dir = path.join(dataDir, 'reports');
   if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort().reverse()
+  return fs
+    .readdirSync(dir)
+    .filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f))
+    .sort()
+    .reverse()
     .flatMap((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')).lines);
 };
 const dayOfLine = (l) => require('../lib/reports').dayOf(l.end);
@@ -106,7 +110,10 @@ test('a caixa do topo manda direto pro gerente', async () => {
   const before = calls.length;
   handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `tell:${keys.g}`, text: '  como está o ceph?  ' } });
   await tick();
-  const sent = calls.slice(before).filter(([m]) => m === 'terminal.sendText').map(([, p]) => [p.tabId, p.text, p.submit]);
+  const sent = calls
+    .slice(before)
+    .filter(([m]) => m === 'terminal.sendText')
+    .map(([, p]) => [p.tabId, p.text, p.submit]);
   assert.deepEqual(sent, [['g', 'como está o ceph?', true]]);
 });
 
@@ -125,7 +132,10 @@ test('novo gerente em outra pasta: pede o caminho até ser uma pasta, aceita ~, 
     await tick();
     const mine = calls.slice(before);
     const pick = mine.find(([m]) => m === 'window.pick')[1];
-    assert.deepEqual(pick.items.map((i) => i.value), ['/var/www/x', ':outra-pasta']);
+    assert.deepEqual(
+      pick.items.map((i) => i.value),
+      ['/var/www/x', ':outra-pasta'],
+    );
     assert.ok(mine.some(([m, p]) => m === 'window.showBanner' && p.text === 'não é uma pasta: /nao/existe/mesmo'));
     const open = mine.find(([m]) => m === 'session.openClaude')[1];
     assert.equal(open.cwd, sub);
@@ -135,7 +145,10 @@ test('novo gerente em outra pasta: pede o caminho até ser uma pasta, aceita ~, 
     assert.equal(shown.name, 'meu gerente');
     assert.equal(shown.tell.focus, true);
   } finally {
-    sessions.splice(sessions.findIndex((s) => s.id === 'novo'), 1);
+    sessions.splice(
+      sessions.findIndex((s) => s.id === 'novo'),
+      1,
+    );
     fs.rmSync(sub, { recursive: true, force: true });
   }
 });
@@ -155,9 +168,15 @@ test('a new manager starts on the configured model: /model first, then the brief
     const mine = calls.slice(before);
     assert.deepEqual(mine.find(([m]) => m === 'session.openClaude')[1].prompt, undefined);
     const typed = mine.filter(([m]) => m === 'terminal.sendText').map(([, p]) => [p.tabId, p.text.slice(0, 11)]);
-    assert.deepEqual(typed, [['modeled', '/model haik'], ['modeled', 'Você é um g']]);
+    assert.deepEqual(typed, [
+      ['modeled', '/model haik'],
+      ['modeled', 'Você é um g'],
+    ]);
   } finally {
-    sessions.splice(sessions.findIndex((s) => s.id === 'modeled'), 1);
+    sessions.splice(
+      sessions.findIndex((s) => s.id === 'modeled'),
+      1,
+    );
     handlers.note['settings.changed']({ settings: {} });
   }
 });
@@ -167,7 +186,13 @@ test('a message from the card box reaches the tab and writes nothing on the node
   const before = calls.length;
   handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `message:${keys.w}`, text: 'olha os logs antes' } });
   await tick();
-  assert.deepEqual(calls.slice(before).filter(([m]) => m === 'terminal.sendText').map(([, p]) => [p.tabId, p.text]), [['w', 'olha os logs antes']]);
+  assert.deepEqual(
+    calls
+      .slice(before)
+      .filter(([m]) => m === 'terminal.sendText')
+      .map(([, p]) => [p.tabId, p.text]),
+    [['w', 'olha os logs antes']],
+  );
   assert.deepEqual(Object.keys(read()[keys.w]).sort(), ['color', 'manager', 'name', 'parent', 'seenAt', 'sessionId', 'tabId']);
 });
 
@@ -192,11 +217,18 @@ test('um painel só: trocar de gerente atualiza o mesmo painel, e outra árvore 
     const before = calls.length;
     handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `switch:${keyOf('h')}` } });
     await new Promise((r) => setTimeout(r, 400));
-    const mine = calls.slice(before).filter(([m, p]) => p && p.viewId === 'painel');
+    const mine = calls.slice(before).filter(([, p]) => p && p.viewId === 'painel');
     assert.ok(mine.length > 0 && mine.every(([m]) => m === 'view.update'));
     assert.equal(shown(), 'h');
     const chips = mine.pop()[1].data.managers;
-    assert.deepEqual(chips.map((m) => [m.name, m.active, m.act]), [['todas', false, 'switch:*'], ['g', false, `switch:${keyOf('g')}`], ['h', true, `switch:${keyOf('h')}`]]);
+    assert.deepEqual(
+      chips.map((m) => [m.name, m.active, m.act]),
+      [
+        ['todas', false, 'switch:*'],
+        ['g', false, `switch:${keyOf('g')}`],
+        ['h', true, `switch:${keyOf('h')}`],
+      ],
+    );
     const raised = calls.length;
     handlers.note['view.action']({ viewId: 'sidebar', action: `panel:${keyOf('g')}` });
     await new Promise((r) => setTimeout(r, 400));
@@ -221,7 +253,13 @@ test('o painel abre em todas as conversas e manda mensagem a uma sem gerente', a
     const before = calls.length;
     handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: 'message:@solta', text: 'oi' } });
     await tick();
-    assert.deepEqual(calls.slice(before).filter(([m]) => m === 'terminal.sendText').map(([, p]) => [p.tabId, p.text]), [['solta', 'oi']]);
+    assert.deepEqual(
+      calls
+        .slice(before)
+        .filter(([m]) => m === 'terminal.sendText')
+        .map(([, p]) => [p.tabId, p.text]),
+      [['solta', 'oi']],
+    );
   } finally {
     sessions.splice(2);
   }
@@ -232,11 +270,17 @@ test('as ações do menu da lateral chegam ao que fazem: "ligar ao gerente" pend
   handlers.req.initialize({ dataDir });
   const read = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
   const side = (a) => handlers.note['view.action']({ viewId: 'sidebar', action: a });
-  const lastSidebar = () => calls.filter(([m]) => m === 'sidebar.update').map(([, p]) => p).pop();
+  const lastSidebar = () =>
+    calls
+      .filter(([m]) => m === 'sidebar.update')
+      .map(([, p]) => p)
+      .pop();
   side('manager:g');
   await new Promise((r) => setTimeout(r, 400));
   const g = Object.keys(read()).find((k) => read()[k].tabId === 'g');
-  const loose = lastSidebar().blocks.flatMap((b) => b.items || []).find((i) => i.action === 'focus:w');
+  const loose = lastSidebar()
+    .blocks.flatMap((b) => b.items || [])
+    .find((i) => i.action === 'focus:w');
   const link = loose.menu.find((m) => m.label === 'ligar ao gerente').children[0].action;
   side(link);
   await tick();
@@ -263,7 +307,13 @@ test('links.json estragado: fica guardado ao lado e a cópia da última subida a
 
 test('retomar uma sessão fechada reabre a conversa com --resume, na pasta e com o nome; Maestria sem resume fecha a aba nova e avisa', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
-  fs.writeFileSync(path.join(dataDir, 'links.json'), JSON.stringify({ nodes: { n1: { tabId: 'velha', sessionId: 'conv1', cwd: dataDir, name: 'tarefas', color: 'green', manager: true, parent: null } }, seq: 1 }));
+  fs.writeFileSync(
+    path.join(dataDir, 'links.json'),
+    JSON.stringify({
+      nodes: { n1: { tabId: 'velha', sessionId: 'conv1', cwd: dataDir, name: 'tarefas', color: 'green', manager: true, parent: null } },
+      seq: 1,
+    }),
+  );
   handlers.req.initialize({ dataDir });
   const side = (a) => handlers.note['view.action']({ viewId: 'sidebar', action: a });
   queue['session.openClaude'] = [{ tabId: 'nova', resumed: true }];
@@ -273,14 +323,23 @@ test('retomar uma sessão fechada reabre a conversa com --resume, na pasta e com
   const open = calls.slice(before).find(([m]) => m === 'session.openClaude')[1];
   assert.deepEqual(open, { cwd: dataDir, label: '◆ [G] tarefas', resume: 'conv1' });
   assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes.n1.tabId, 'nova');
-  fs.writeFileSync(path.join(dataDir, 'links.json'), JSON.stringify({ nodes: { n1: { tabId: 'velha', sessionId: 'conv1', cwd: dataDir, name: 'tarefas', color: 'green', manager: true, parent: null } }, seq: 1 }));
+  fs.writeFileSync(
+    path.join(dataDir, 'links.json'),
+    JSON.stringify({
+      nodes: { n1: { tabId: 'velha', sessionId: 'conv1', cwd: dataDir, name: 'tarefas', color: 'green', manager: true, parent: null } },
+      seq: 1,
+    }),
+  );
   handlers.req.initialize({ dataDir });
   queue['session.openClaude'] = [{ tabId: 'fresca' }];
   const mark = calls.length;
   side('resume:n1');
   await tick();
   const after = calls.slice(mark);
-  assert.deepEqual(after.filter(([m]) => m === 'session.close').map(([, p]) => p.tabId), ['fresca']);
+  assert.deepEqual(
+    after.filter(([m]) => m === 'session.close').map(([, p]) => p.tabId),
+    ['fresca'],
+  );
   assert.match(after.find(([m]) => m === 'window.showBanner')[1].text, /não retoma/);
 });
 
@@ -289,11 +348,17 @@ test('the doctor opens from the sidebar and "arrumar tudo" does only the automat
   fs.mkdirSync(path.join(dataDir, 'proof'));
   fs.writeFileSync(path.join(dataDir, 'proof', 'solta.png'), 'x');
   fs.writeFileSync(path.join(dataDir, 'links.json.estragado-1'), '{');
-  fs.writeFileSync(path.join(dataDir, 'links.json'), JSON.stringify({ nodes: {
-    n1: { tabId: 'g', name: 'g', manager: true, color: 'red', parent: null, events: [{ kind: 'turn', key: 'n3', at: 1 }], relayedAt: 1 },
-    n2: { tabId: 'fechou', name: 'vazia', color: 'red', parent: 'n1' },
-    n3: { tabId: 'w', name: 'parada', color: 'red', parent: 'n1', card: { state: 'needs_you', headline: 'x', at: 1 } },
-  }, seq: 3 }));
+  fs.writeFileSync(
+    path.join(dataDir, 'links.json'),
+    JSON.stringify({
+      nodes: {
+        n1: { tabId: 'g', name: 'g', manager: true, color: 'red', parent: null, events: [{ kind: 'turn', key: 'n3', at: 1 }], relayedAt: 1 },
+        n2: { tabId: 'fechou', name: 'vazia', color: 'red', parent: 'n1' },
+        n3: { tabId: 'w', name: 'parada', color: 'red', parent: 'n1', card: { state: 'needs_you', headline: 'x', at: 1 } },
+      },
+      seq: 3,
+    }),
+  );
   handlers.req.initialize({ dataDir });
   const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8'));
   assert.deepEqual([saved.v, Object.keys(saved.nodes.n1).sort(), 'card' in saved.nodes.n3], [2, ['color', 'manager', 'name', 'parent', 'tabId'], false]);
@@ -327,7 +392,11 @@ test('um link maestria:// clicado abre o painel do gerente e o cartão da sessã
 test('a session asks its manager, which wakes only for that; the manager answer, the panel box or what you type in the session clears the question; a background task does not', async () => {
   const { keys, read } = await fresh();
   const hook = (name, payload) => handlers.note.event({ type: 'hook', tabId: 'w', name, payload });
-  const toManager = (from) => calls.slice(from).filter(([m, p]) => m === 'terminal.sendText' && p.tabId === 'g').map(([, p]) => p.text);
+  const toManager = (from) =>
+    calls
+      .slice(from)
+      .filter(([m, p]) => m === 'terminal.sendText' && p.tabId === 'g')
+      .map(([, p]) => p.text);
   const ask = async (question) => {
     const call = handlers.req['tool.call']({ tool: 'sessions_ask_manager', tabId: 'w', args: { question } });
     await tick();
@@ -370,7 +439,12 @@ test('o primeiro prompt de uma sessão aberta pelo gerente (sessions_open) não 
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
   handlers.req.initialize({ dataDir });
   queue['session.openClaude'] = [{ tabId: 'n' }];
-  await handlers.req['tool.call']({ tool: 'sessions_open', tabId: 'g', cwd: os.tmpdir(), args: { cwd: os.tmpdir(), name: 'nova', prompt: 'Investigue a queda das 07:38.' } });
+  await handlers.req['tool.call']({
+    tool: 'sessions_open',
+    tabId: 'g',
+    cwd: os.tmpdir(),
+    args: { cwd: os.tmpdir(), name: 'nova', prompt: 'Investigue a queda das 07:38.' },
+  });
   const nodes = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8')).nodes;
   const key = Object.keys(nodes()).find((k) => nodes()[k].tabId === 'n');
   assert.ok(key);
@@ -396,8 +470,15 @@ test('mandar só as imagens coladas pela caixa do cartão manda o prompt da aba 
   await tick();
   act(`message:${key}`, { text: '  ' });
   await tick();
-  const mine = calls.slice(before).filter(([m]) => m === 'terminal.pasteClipboard' || m === 'terminal.sendText').map(([m, p]) => [m, p.tabId, p.text]);
-  assert.deepEqual(mine, [['terminal.pasteClipboard', 'w', undefined], ['terminal.pasteClipboard', 'w', undefined], ['terminal.sendText', 'w', '']]);
+  const mine = calls
+    .slice(before)
+    .filter(([m]) => m === 'terminal.pasteClipboard' || m === 'terminal.sendText')
+    .map(([m, p]) => [m, p.tabId, p.text]);
+  assert.deepEqual(mine, [
+    ['terminal.pasteClipboard', 'w', undefined],
+    ['terminal.pasteClipboard', 'w', undefined],
+    ['terminal.sendText', 'w', ''],
+  ]);
 });
 
 test('the card buttons go to the tab, and a menu choice arrives as values.action', async () => {
@@ -408,10 +489,20 @@ test('the card buttons go to the tab, and a menu choice arrives as values.action
   const before = calls.length;
   handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: 'focus:w' } });
   await tick();
-  assert.deepEqual(calls.slice(before).filter(([m]) => m === 'session.focus'), [['session.focus', { tabId: 'w' }]]);
+  assert.deepEqual(
+    calls.slice(before).filter(([m]) => m === 'session.focus'),
+    [['session.focus', { tabId: 'w' }]],
+  );
   handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { action: 'focus:g' } });
   await tick();
-  assert.deepEqual(calls.slice(before).filter(([m]) => m === 'session.focus').pop(), ['session.focus', { tabId: 'g' }], 'a menu choice arrives as values.action');
+  assert.deepEqual(
+    calls
+      .slice(before)
+      .filter(([m]) => m === 'session.focus')
+      .pop(),
+    ['session.focus', { tabId: 'g' }],
+    'a menu choice arrives as values.action',
+  );
 });
 
 test('o turno da sessão fica gravado no nó, e sobrevive ao reinício do plugin', async () => {
@@ -469,7 +560,11 @@ test('a closed tab goes to the reports: in the tab itself, from the panel (witho
     handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a } });
     await new Promise((r) => setTimeout(r, 400));
   };
-  const drop = (id) => sessions.splice(sessions.findIndex((s) => s.id === id), 1);
+  const drop = (id) =>
+    sessions.splice(
+      sessions.findIndex((s) => s.id === id),
+      1,
+    );
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-cwd-'));
   sessions.push({ id: 'z', kind: 'claude', title: 'TASK#5 solta', status: 'idle', sessionId: 's-z', cwd });
   sessions.push({ id: 'k', kind: 'claude', title: 'pronta', status: 'idle', sessionId: 's-k', cwd });
@@ -479,30 +574,55 @@ test('a closed tab goes to the reports: in the tab itself, from the panel (witho
     await changed();
     assert.deepEqual(hist(), [], 'só entra se continuar sumida na leitura seguinte');
     await changed();
-    assert.deepEqual(hist().map((h) => [h.tabId, h.by, h.task]), [['z', 'você, na aba', 'TASK#5']]);
+    assert.deepEqual(
+      hist().map((h) => [h.tabId, h.by, h.task]),
+      [['z', 'você, na aba', 'TASK#5']],
+    );
 
     sessions.push({ id: 'q', kind: 'claude', title: 'piscou', status: 'idle', sessionId: 's-q', cwd });
     await changed();
-    const q = sessions.splice(sessions.findIndex((s) => s.id === 'q'), 1)[0];
+    const q = sessions.splice(
+      sessions.findIndex((s) => s.id === 'q'),
+      1,
+    )[0];
     await changed();
     sessions.push(q);
     await changed();
     drop('q');
     await new Promise((r) => setTimeout(r, 50));
-    assert.equal(hist().some((h) => h.tabId === 'q'), false, 'uma leitura que perdeu a aba e a achou de novo não registra');
+    assert.equal(
+      hist().some((h) => h.tabId === 'q'),
+      false,
+      'uma leitura que perdeu a aba e a achou de novo não registra',
+    );
     sessions.push(q);
     await changed();
 
     const before = calls.length;
     await act('close:@k');
-    assert.deepEqual(calls.slice(before).filter(([m]) => m === 'session.close'), [['session.close', { tabId: 'k' }]]);
+    assert.deepEqual(
+      calls.slice(before).filter(([m]) => m === 'session.close'),
+      [['session.close', { tabId: 'k' }]],
+    );
     drop('k');
     await changed();
-    assert.deepEqual(hist().map((h) => [h.tabId, h.by]), [['k', 'você, no painel'], ['z', 'você, na aba']]);
+    assert.deepEqual(
+      hist().map((h) => [h.tabId, h.by]),
+      [
+        ['k', 'você, no painel'],
+        ['z', 'você, na aba'],
+      ],
+    );
 
     const panelData = () => calls.filter(([m, p]) => (m === 'view.update' || m === 'view.open') && p.viewId === 'painel').pop()[1].data;
     await act('reports:today:show');
-    assert.deepEqual(panelData().reports.rows.map((r) => [r.title, r.badge]), [['pronta', 'encerrada por você'], ['solta', 'encerrada por você']]);
+    assert.deepEqual(
+      panelData().reports.rows.map((r) => [r.title, r.badge]),
+      [
+        ['pronta', 'encerrada por você'],
+        ['solta', 'encerrada por você'],
+      ],
+    );
     assert.match(panelData().reports.day, /^hoje · /);
     await act('reports:prev');
     assert.deepEqual([panelData().reports.rows, panelData().reports.prevLabel, panelData().reports.hasNext], [[], '‹ dia anterior', true]);
@@ -513,7 +633,13 @@ test('a closed tab goes to the reports: in the tab itself, from the panel (witho
     const mark = calls.length;
     const z = hist().find((h) => h.tabId === 'z');
     await act(`reopen:${dayOfLine(z)}:${z.id}`);
-    assert.deepEqual(calls.slice(mark).filter(([m]) => m === 'session.openClaude').map(([, p]) => p), [{ cwd, label: 'TASK#5 solta', resume: 's-z' }]);
+    assert.deepEqual(
+      calls
+        .slice(mark)
+        .filter(([m]) => m === 'session.openClaude')
+        .map(([, p]) => p),
+      [{ cwd, label: 'TASK#5 solta', resume: 's-z' }],
+    );
     assert.equal(hist().find((h) => h.tabId === 'z').resumedAt.length, 1, 'the line of the resumed conversation says when it came back');
   } finally {
     for (const id of ['z', 'k', 'q']) if (sessions.some((s) => s.id === id)) drop(id);
@@ -529,10 +655,22 @@ test('a conversation that concluded by fact closes its tab by itself, writes the
   };
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-cwd-'));
   const started = new Date(Date.now() - 3600 * 1000).toISOString();
-  const tab = (id, extra = {}) => ({ id, kind: 'claude', title: `TASK#${id.slice(1)} ${id}`, status: 'idle', sessionId: `s-${id}`, cwd: home, startedAt: started, ...extra });
+  const tab = (id, extra = {}) => ({
+    id,
+    kind: 'claude',
+    title: `TASK#${id.slice(1)} ${id}`,
+    status: 'idle',
+    sessionId: `s-${id}`,
+    cwd: home,
+    startedAt: started,
+    ...extra,
+  });
   const tabs = [tab('c1'), tab('c2'), tab('c3'), tab('c4', { focused: true }), tab('c5', { status: 'tool' }), tab('c6')];
   const pr = (n) => `https://github.com/o/r/pull/${n}`;
-  fs.writeFileSync(ghStates, JSON.stringify({ [pr(1)]: 'MERGED', [pr(2)]: 'MERGED', [pr(3)]: 'OPEN', [pr(4)]: 'MERGED', [pr(5)]: 'MERGED', [pr(6)]: 'MERGED' }));
+  fs.writeFileSync(
+    ghStates,
+    JSON.stringify({ [pr(1)]: 'MERGED', [pr(2)]: 'MERGED', [pr(3)]: 'OPEN', [pr(4)]: 'MERGED', [pr(5)]: 'MERGED', [pr(6)]: 'MERGED' }),
+  );
   sessions.push(...tabs);
   try {
     await changed();
@@ -540,26 +678,56 @@ test('a conversation that concluded by fact closes its tab by itself, writes the
     for (const [i, t] of tabs.entries()) {
       const hook = (name, payload) => handlers.note.event({ type: 'hook', tabId: t.id, name, payload: { session_id: t.sessionId, ...payload } });
       hook('UserPromptSubmit', { prompt: `abre o PR ${i + 1}` });
-      if (t.id !== 'c6') hook('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'gh pr create --fill' }, tool_response: { stdout: `${pr(i + 1)}\n` } });
+      if (t.id !== 'c6')
+        hook('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'gh pr create --fill' }, tool_response: { stdout: `${pr(i + 1)}\n` } });
       if (t.id !== 'c5') hook('Stop', { last_assistant_message: `PR aberto: ${pr(i + 1)}` });
     }
     await new Promise((r) => setTimeout(r, 600));
     await changed();
     const after = calls.slice(mark);
-    assert.deepEqual(after.filter(([m]) => m === 'session.close').map(([, p]) => p.tabId).sort(), ['c1', 'c2'], 'open PR, focused tab, running turn and a merged PR it only cited stay');
-    assert.deepEqual(after.filter(([m]) => m === 'window.notify').map(([, p]) => p.title), ['2 sessões concluídas, abas fechadas']);
-    assert.deepEqual(reportLines(dataDir).filter((h) => h.by === 'sozinha: concluiu').map((h) => [h.tabId, h.outcome]).sort(), [['c1', 'done'], ['c2', 'done']]);
+    assert.deepEqual(
+      after
+        .filter(([m]) => m === 'session.close')
+        .map(([, p]) => p.tabId)
+        .sort(),
+      ['c1', 'c2'],
+      'open PR, focused tab, running turn and a merged PR it only cited stay',
+    );
+    assert.deepEqual(
+      after.filter(([m]) => m === 'window.notify').map(([, p]) => p.title),
+      ['2 sessões concluídas, abas fechadas'],
+    );
+    assert.deepEqual(
+      reportLines(dataDir)
+        .filter((h) => h.by === 'sozinha: concluiu')
+        .map((h) => [h.tabId, h.outcome])
+        .sort(),
+      [
+        ['c1', 'done'],
+        ['c2', 'done'],
+      ],
+    );
     for (const t of tabs.slice(0, 2)) sessions.splice(sessions.indexOf(t), 1);
     const again = calls.length;
     await changed();
-    assert.equal(calls.slice(again).some(([m]) => m === 'session.close'), false);
+    assert.equal(
+      calls.slice(again).some(([m]) => m === 'session.close'),
+      false,
+    );
     handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: 'switch:*' } });
     await new Promise((r) => setTimeout(r, 400));
     const shown = calls.filter(([m, p]) => (m === 'view.open' || m === 'view.update') && p.viewId === 'painel').pop()[1].data;
     const cards = Object.fromEntries(shown.cols.flatMap((c) => c.cards).map((c) => [c.key, c]));
-    assert.deepEqual([cards['@c3'].state, cards['@c3'].reason, cards['@c3'].asked, cards['@c3'].prs.map((p) => p.label)], ['yours', 'revisar/mergear PR #3', 'abre o PR 3', ['#3']]);
+    assert.deepEqual(
+      [cards['@c3'].state, cards['@c3'].reason, cards['@c3'].asked, cards['@c3'].prs.map((p) => p.label)],
+      ['yours', 'revisar/mergear PR #3', 'abre o PR 3', ['#3']],
+    );
     assert.deepEqual([cards['@c5'].state, cards['@c5'].badge], ['running', 'Rodando']);
-    assert.deepEqual([cards['@c6'].reasonCode, cards['@c6'].prs.map((p) => p.label)], ['turn', ['#6 mergeado']], 'a PR it did not create is listed, not its reason');
+    assert.deepEqual(
+      [cards['@c6'].reasonCode, cards['@c6'].prs.map((p) => p.label)],
+      ['turn', ['#6 mergeado']],
+      'a PR it did not create is listed, not its reason',
+    );
     assert.equal(cards['@c1'], undefined, 'what closed left the board');
   } finally {
     for (const t of tabs) if (sessions.includes(t)) sessions.splice(sessions.indexOf(t), 1);
@@ -571,8 +739,24 @@ test('the cleanup lists Sua vez past 3 days with the red ones unpicked, closes t
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sessions-main-'));
   handlers.req.initialize({ dataDir });
   const old = new Date(Date.now() - 4 * 24 * 3600 * 1000).toISOString();
-  const tabs = ['p1', 'p2', 'p3'].map((id) => ({ id, kind: 'claude', title: `TASK#9${id.slice(1)} ${id}`, status: 'idle', hibernated: true, sessionId: `s-${id}`, startedAt: old }));
-  const recent = { id: 'p4', kind: 'claude', title: 'recente', status: 'idle', hibernated: true, sessionId: 's-p4', startedAt: new Date(Date.now() - 30 * 3600 * 1000).toISOString() };
+  const tabs = ['p1', 'p2', 'p3'].map((id) => ({
+    id,
+    kind: 'claude',
+    title: `TASK#9${id.slice(1)} ${id}`,
+    status: 'idle',
+    hibernated: true,
+    sessionId: `s-${id}`,
+    startedAt: old,
+  }));
+  const recent = {
+    id: 'p4',
+    kind: 'claude',
+    title: 'recente',
+    status: 'idle',
+    hibernated: true,
+    sessionId: 's-p4',
+    startedAt: new Date(Date.now() - 30 * 3600 * 1000).toISOString(),
+  };
   sessions.push(...tabs, recent);
   const act = async (viewId, a) => {
     handlers.note['view.action']({ viewId, action: 'act', values: { a } });
@@ -593,7 +777,13 @@ test('the cleanup lists Sua vez past 3 days with the red ones unpicked, closes t
     await act('sidebar', 'cleanup');
     const open = calls.filter(([m, p]) => m === 'view.open' && p.viewId === 'limpeza').pop()[1];
     assert.deepEqual([open.modal, open.rfw.root, open.data.criterion], [true, 'cleanup', 'Sua vez há mais de 3 dias']);
-    assert.deepEqual(last('limpeza').items.map((i) => [i.tabId, i.checked]), [['p1', true], ['p2', true]]);
+    assert.deepEqual(
+      last('limpeza').items.map((i) => [i.tabId, i.checked]),
+      [
+        ['p1', true],
+        ['p2', true],
+      ],
+    );
     await act('limpeza', 'clean-all');
     assert.equal(last('limpeza').summary, '0 marcadas · ficam 2 abertas');
     await act('limpeza', 'clean-all');
@@ -603,10 +793,18 @@ test('the cleanup lists Sua vez past 3 days with the red ones unpicked, closes t
     const mark = calls.length;
     await act('limpeza', 'clean-run');
     const after = calls.slice(mark);
-    assert.deepEqual(after.filter(([m]) => m === 'session.close').map(([, p]) => p.tabId), ['p2']);
+    assert.deepEqual(
+      after.filter(([m]) => m === 'session.close').map(([, p]) => p.tabId),
+      ['p2'],
+    );
     assert.ok(after.some(([m, p]) => m === 'view.close' && p.viewId === 'limpeza'));
     assert.ok(after.some(([m, p]) => m === 'window.showBanner' && p.text === '1 aba fechada e guardada nos relatórios'));
-    assert.deepEqual(reportLines(dataDir).filter((h) => h.tabId.startsWith('p')).map((h) => [h.tabId, h.by, h.outcome]), [['p2', 'você, na limpeza', 'closed']]);
+    assert.deepEqual(
+      reportLines(dataDir)
+        .filter((h) => h.tabId.startsWith('p'))
+        .map((h) => [h.tabId, h.by, h.outcome]),
+      [['p2', 'você, na limpeza', 'closed']],
+    );
     sessions.splice(sessions.indexOf(tabs[1]), 1);
 
     await act('sidebar', 'cleanup');
@@ -614,7 +812,11 @@ test('the cleanup lists Sua vez past 3 days with the red ones unpicked, closes t
     failed(tabs[0]);
     const again = calls.length;
     await act('limpeza', 'clean-run');
-    assert.equal(calls.slice(again).some(([m]) => m === 'session.close'), false, 'one that turned red since you looked stays');
+    assert.equal(
+      calls.slice(again).some(([m]) => m === 'session.close'),
+      false,
+      'one that turned red since you looked stays',
+    );
     assert.ok(calls.slice(again).some(([m, p]) => m === 'window.showBanner' && /nada foi fechado/.test(p.text)));
 
     handlers.note['settings.changed']({ settings: { closeAfter: '1' } });
@@ -642,13 +844,25 @@ test('responder o cartão com a aba num prompt guarda a resposta e manda quando 
     handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: `answer:${key}`, text: 'sim, segue' } });
     await new Promise((r) => setTimeout(r, 100));
     assert.ok(calls.slice(mark).some(([m, p]) => m === 'window.showBanner' && p.text === 'resposta guardada: vai para pp quando ela sair do prompt'));
-    assert.equal(calls.slice(mark).some(([m]) => m === 'terminal.sendText'), false);
-    assert.deepEqual(read()[key].pending.map((x) => x.text), ['sim, segue']);
+    assert.equal(
+      calls.slice(mark).some(([m]) => m === 'terminal.sendText'),
+      false,
+    );
+    assert.deepEqual(
+      read()[key].pending.map((x) => x.text),
+      ['sim, segue'],
+    );
 
     tab.status = 'idle';
     handlers.note.event({ type: 'session.changed' });
     await new Promise((r) => setTimeout(r, 500));
-    assert.deepEqual(calls.slice(mark).filter(([m]) => m === 'terminal.sendText').map(([, p]) => [p.tabId, p.text]), [['pp', 'sim, segue']]);
+    assert.deepEqual(
+      calls
+        .slice(mark)
+        .filter(([m]) => m === 'terminal.sendText')
+        .map(([, p]) => [p.tabId, p.text]),
+      [['pp', 'sim, segue']],
+    );
     assert.equal(read()[key].pending, undefined);
     assert.ok(calls.slice(mark).some(([m, p]) => m === 'window.showBanner' && p.text === 'resposta guardada enviada para pp'));
 
@@ -723,7 +937,13 @@ test('the big editor opens on the same field, sends like the card box and closes
   const clear = open.editor.clear;
   const before = calls.length;
   await act(open.editor.submit, { text: 'um texto bem longo' });
-  assert.deepEqual(calls.slice(before).filter(([m]) => m === 'terminal.sendText').map(([, p]) => [p.tabId, p.text]), [['w', 'um texto bem longo']]);
+  assert.deepEqual(
+    calls
+      .slice(before)
+      .filter(([m]) => m === 'terminal.sendText')
+      .map(([, p]) => [p.tabId, p.text]),
+    [['w', 'um texto bem longo']],
+  );
   const after = shown();
   assert.equal(after.editor.show, false);
   assert.equal(after.cols.flatMap((c) => c.cards).find((c) => c.key === key).clear, clear + 1);
@@ -742,7 +962,10 @@ test('the manager menu renames the manager and its tab, and the panel shows the 
   };
   await act('sidebar', `panel:${g}`);
   const shown = calls.filter(([m, p]) => (m === 'view.open' || m === 'view.update') && p.viewId === 'painel').pop()[1].data;
-  assert.deepEqual(shown.menu.map((m) => m.action), [`mrename:${g}`, `mclean:${g}`, `mremove:${g}`]);
+  assert.deepEqual(
+    shown.menu.map((m) => m.action),
+    [`mrename:${g}`, `mclean:${g}`, `mremove:${g}`],
+  );
   queue['window.input'] = [null];
   await act('painel', `mrename:${g}`);
   assert.notEqual(nodes()[g].name, 'tarefas', 'cancel changes nothing');
@@ -750,8 +973,14 @@ test('the manager menu renames the manager and its tab, and the panel shows the 
   const mark = calls.length;
   await act('painel', `mrename:${g}`);
   assert.equal(nodes()[g].name, 'tarefas');
-  const renames = calls.slice(mark).filter(([m]) => m === 'session.rename').map(([, p]) => p);
-  assert.deepEqual(renames.map((p) => p.tabId), ['g']);
+  const renames = calls
+    .slice(mark)
+    .filter(([m]) => m === 'session.rename')
+    .map(([, p]) => p);
+  assert.deepEqual(
+    renames.map((p) => p.tabId),
+    ['g'],
+  );
   assert.match(renames[0].title, /^\S+ \[G\] tarefas$/);
 });
 
@@ -778,14 +1007,23 @@ test('removing a manager asks first; "close" sends the tree to the reports, "rel
       await act(`mremove:${m}`);
       const after = calls.slice(mark);
       if (choice === 'busy') {
-        assert.equal(after.some(([x]) => x === 'window.pick'), false);
+        assert.equal(
+          after.some(([x]) => x === 'window.pick'),
+          false,
+        );
         assert.ok(after.some(([x, p]) => x === 'window.showBanner' && /está trabalhando/.test(p.text)));
         assert.equal(Object.keys(read().nodes).length, 3);
-        sessions.splice(sessions.findIndex((s) => s.id === 'm'), 1);
+        sessions.splice(
+          sessions.findIndex((s) => s.id === 'm'),
+          1,
+        );
         continue;
       }
       const pick = after.find(([x]) => x === 'window.pick')[1];
-      assert.deepEqual(pick.items.map((i) => i.value), ['close', 'release', 'cancel']);
+      assert.deepEqual(
+        pick.items.map((i) => i.value),
+        ['close', 'release', 'cancel'],
+      );
       const closes = after.filter(([x]) => x === 'session.close').map(([, p]) => p.tabId);
       const tints = after.filter(([x, p]) => x === 'session.tint' && p.tint === null).map(([, p]) => p.tabId);
       const left = Object.values(read().nodes).map((n) => n.tabId);
@@ -794,13 +1032,24 @@ test('removing a manager asks first; "close" sends the tree to the reports, "rel
       } else if (choice === 'close') {
         assert.deepEqual(closes, ['m', 'r1'], 'r2 is running: it stays open');
         assert.deepEqual(tints, ['r2']);
-        assert.deepEqual(reportLines(dataDir).map((h) => [h.tabId, h.by]).sort(), [['m', 'você, removendo o gerente'], ['r1', 'você, removendo o gerente']]);
+        assert.deepEqual(
+          reportLines(dataDir)
+            .map((h) => [h.tabId, h.by])
+            .sort(),
+          [
+            ['m', 'você, removendo o gerente'],
+            ['r1', 'você, removendo o gerente'],
+          ],
+        );
         assert.deepEqual(left, []);
         assert.ok(after.some(([x, p]) => x === 'window.showBanner' && /2 abas fechadas e guardadas nos relatórios; 1 ficou aberta/.test(p.text)));
       } else {
         assert.deepEqual([closes, tints.sort(), left], [[], ['m', 'r1', 'r2'], []]);
       }
-      sessions.splice(sessions.findIndex((s) => s.id === 'm'), 1);
+      sessions.splice(
+        sessions.findIndex((s) => s.id === 'm'),
+        1,
+      );
     }
   } finally {
     for (const t of extra) if (sessions.includes(t)) sessions.splice(sessions.indexOf(t), 1);
@@ -823,7 +1072,11 @@ test('"fechar as paradas deste gerente" opens the same cleanup on that tree only
     const open = calls.filter(([m, p]) => m === 'view.open' && p.viewId === 'limpeza').pop()[1];
     assert.match(open.title, /^fechar as paradas de /);
     assert.equal(open.data.criterion, 'Sua vez há mais de 3 dias');
-    assert.deepEqual(open.data.items.map((i) => i.tabId), ['q1'], 'q2 is not in this tree; q1 is idle, not hibernated, and still comes');
+    assert.deepEqual(
+      open.data.items.map((i) => i.tabId),
+      ['q1'],
+      'q2 is not in this tree; q1 is idle, not hibernated, and still comes',
+    );
   } finally {
     for (const t of tabs) sessions.splice(sessions.indexOf(t), 1);
   }
@@ -850,7 +1103,11 @@ test('a tab restored after a reboot is woken without a prompt, and "continuar" s
     await new Promise((r) => setTimeout(r, 400));
     const wakes = calls.filter(([m, p]) => m === 'session.wake' && p.tabId === 'r1');
     assert.equal(wakes.length, 1);
-    assert.equal(calls.some(([m, p]) => m === 'terminal.sendText' && p.tabId === 'r1'), false, 'nothing is typed on its own');
+    assert.equal(
+      calls.some(([m, p]) => m === 'terminal.sendText' && p.tabId === 'r1'),
+      false,
+      'nothing is typed on its own',
+    );
     Object.assign(tab, { hibernated: false, status: 'ready', statusLabel: 'Pronto' });
     handlers.note['view.action']({ viewId: 'painel', action: 'act', values: { a: 'continue:@r1' } });
     await tick();

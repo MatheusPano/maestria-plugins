@@ -23,7 +23,14 @@ const daysText = (n) => `${n} ${n === 1 ? 'dia' : 'dias'}`;
  * with [within] (one manager's tabs), only those.
  */
 const eligible = (s, within) =>
-  s.kind === 'claude' && Boolean(s.sessionId) && !s.focused && !s.onScreen && !agentsOf(s) && !s.needsYou && !PROMPT.has(s.status) && (!within || within.has(s.id));
+  s.kind === 'claude' &&
+  Boolean(s.sessionId) &&
+  !s.focused &&
+  !s.onScreen &&
+  !agentsOf(s) &&
+  !s.needsYou &&
+  !PROMPT.has(s.status) &&
+  (!within || within.has(s.id));
 
 /**
  * When the conversation last moved: its transcript, its reply, its last Stop or error. Not the draft's own clock, which a
@@ -57,10 +64,14 @@ function subOf(st, s, { boss, midTurn, node }) {
 function candidates(links, sessions, { days = DEFAULT_DAYS, now = Date.now(), touched = () => null, within = null } = {}) {
   const out = [];
   const byId = new Map(sessions.map((s) => [s.id, s]));
-  const leads = (key) => links.subtree(key).slice(1).some((k) => {
-    const t = byId.get(links.nodes[k].tabId);
-    return Boolean(t && isOpen(t));
-  });
+  const leads = (key) =>
+    links
+      .subtree(key)
+      .slice(1)
+      .some((k) => {
+        const t = byId.get(links.nodes[k].tabId);
+        return Boolean(t && isOpen(t));
+      });
   for (const s of sessions.filter((x) => eligible(x, within))) {
     const st = stateOf(s, now);
     if (st.state === 'running') continue;

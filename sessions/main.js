@@ -86,8 +86,7 @@ async function request(method, params) {
   return r;
 }
 
-const withLive = (sessions) =>
-  sessions.map((s) => (state.live[s.id] ? { ...s, activity: { ...(s.activity || {}), lastTool: state.live[s.id] } } : s));
+const withLive = (sessions) => sessions.map((s) => (state.live[s.id] ? { ...s, activity: { ...(s.activity || {}), lastTool: state.live[s.id] } } : s));
 const readReply = replies(os.homedir());
 const readUsage = usage.reader(readReply.file);
 const readTotal = usage.totals(readReply.file);
@@ -102,7 +101,9 @@ function applySettings(settings) {
 
 /** Junta a última resposta do Claude às conversas paradas (o cartão compara com ela, e a visão de todas a mostra). */
 function withReplies(sessions) {
-  return sessions.map((s) => (s.kind === 'claude' && s.sessionId && !s.needsYou && (RESTING.has(s.status) || s.hibernated) ? { ...s, reply: readReply(s.sessionId, s.cwd) } : s));
+  return sessions.map((s) =>
+    s.kind === 'claude' && s.sessionId && !s.needsYou && (RESTING.has(s.status) || s.hibernated) ? { ...s, reply: readReply(s.sessionId, s.cwd) } : s,
+  );
 }
 
 /** Tokens per hour and context of the conversations in the tree (the managers and their sessions). */
@@ -112,7 +113,8 @@ function withUsage(sessions) {
 
 const marked = (sessions) => (state.revival ? state.revival.mark(sessions) : sessions);
 /** The draft of each conversation (hooks, PRs, task): the board's state and the card read from it. */
-const withFacts = (sessions) => (state.reporter ? sessions.map((s) => (s.kind === 'claude' && s.sessionId ? { ...s, facts: state.reporter.factsOf(s.sessionId) } : s)) : sessions);
+const withFacts = (sessions) =>
+  state.reporter ? sessions.map((s) => (s.kind === 'claude' && s.sessionId ? { ...s, facts: state.reporter.factsOf(s.sessionId) } : s)) : sessions;
 const listSessions = async () => withFacts(marked(withUsage(withReplies(withLive((await mx.request('sessions.list')) || [])))));
 
 /** Como o plugin acorda uma aba hibernada antes de digitar nela: avisa com um banner e relê as abas até ela ficar pronta. */
@@ -216,7 +218,10 @@ async function closeDone(sessions) {
     }
     closed.push({ name: task || h.name });
   }
-  if (closed.length) await mx.request('window.notify', closer.notice(closed)).catch(() => mx.request('window.showBanner', { text: closer.notice(closed).title }).catch(() => {}));
+  if (closed.length)
+    await mx
+      .request('window.notify', closer.notice(closed))
+      .catch(() => mx.request('window.showBanner', { text: closer.notice(closed).title }).catch(() => {}));
   return closed.length > 0;
 }
 
@@ -229,7 +234,14 @@ function parkedOf(sessions, within = null) {
 }
 
 /** The tabs of the sessions under the manager [key] (not its own). */
-const treeTabs = (key) => new Set(state.links.subtree(key).slice(1).map((k) => state.links.nodes[k].tabId).filter(Boolean));
+const treeTabs = (key) =>
+  new Set(
+    state.links
+      .subtree(key)
+      .slice(1)
+      .map((k) => state.links.nodes[k].tabId)
+      .filter(Boolean),
+  );
 
 const cleanupData = () => cleanup.view(state.cleanup.list, state.cleanup.picked, closeDays());
 
@@ -240,7 +252,15 @@ async function openCleanup(key = null) {
   const list = parkedOf(await listSessions(), within);
   state.cleanup = { list, picked: cleanup.defaults(list), within };
   const title = key ? `fechar as paradas de ${bare(state.links.nodes[key].name)}` : 'fechar abas paradas';
-  return mx.request('view.open', { viewId: CLEANUP, title, modal: true, width: 760, height: 640, rfw: { library: LIBRARY, root: 'cleanup' }, data: cleanupData() });
+  return mx.request('view.open', {
+    viewId: CLEANUP,
+    title,
+    modal: true,
+    width: 760,
+    height: 640,
+    rfw: { library: LIBRARY, root: 'cleanup' },
+    data: cleanupData(),
+  });
 }
 
 async function onCleanup(verb, arg) {
@@ -268,7 +288,11 @@ async function runCleanup() {
   await mx.request('view.close', { viewId: CLEANUP }).catch(() => {});
   const sessions = await listSessions();
   const heldSeen = new Map(seen.map((x) => [x.tabId, x.hold]));
-  const still = new Set(parkedOf(sessions, within).filter((x) => picked.has(x.tabId) && (!x.hold || heldSeen.get(x.tabId))).map((x) => x.tabId));
+  const still = new Set(
+    parkedOf(sessions, within)
+      .filter((x) => picked.has(x.tabId) && (!x.hold || heldSeen.get(x.tabId)))
+      .map((x) => x.tabId),
+  );
   let closed = 0;
   let failed = 0;
   for (const s of sessions.filter((x) => still.has(x.id))) {
@@ -284,9 +308,10 @@ async function runCleanup() {
   }
   save();
   const skipped = picked.size - still.size;
-  const text = !closed && !failed
-    ? 'nada foi fechado: as marcadas voltaram a rodar ou já fecharam'
-    : `${closed} ${closed === 1 ? 'aba fechada e guardada' : 'abas fechadas e guardadas'} nos relatórios${failed ? `; ${failed} não fecharam` : ''}${skipped ? `; ${skipped} mudaram e ficaram` : ''}`;
+  const text =
+    !closed && !failed
+      ? 'nada foi fechado: as marcadas voltaram a rodar ou já fecharam'
+      : `${closed} ${closed === 1 ? 'aba fechada e guardada' : 'abas fechadas e guardadas'} nos relatórios${failed ? `; ${failed} não fecharam` : ''}${skipped ? `; ${skipped} mudaram e ficaram` : ''}`;
   return mx.request('window.showBanner', { text }).catch(() => {});
 }
 
@@ -303,9 +328,11 @@ function deliverPending(sessions) {
       save();
       for (const f of out) {
         const text =
-          f.via === 'terminal' ? `resposta guardada enviada para ${f.title}`
-          : f.via === 'manager' ? `resposta guardada de ${f.title} enviada para o gerente`
-          : `resposta guardada de ${f.title} descartada: nem a aba nem o gerente podem receber; responda na aba`;
+          f.via === 'terminal'
+            ? `resposta guardada enviada para ${f.title}`
+            : f.via === 'manager'
+              ? `resposta guardada de ${f.title} enviada para o gerente`
+              : `resposta guardada de ${f.title} descartada: nem a aba nem o gerente podem receber; responda na aba`;
         await mx.request('window.showBanner', { text }).catch(() => {});
       }
     })
@@ -343,11 +370,17 @@ async function refresh() {
   const auto = await closeDone(sessions);
   deliverPending(sessions);
   if (reconciled || gone.length || settled || auto) writeLinks();
-  await sendOnce(state.retitled, state.links.retitles(sessions), (w) => w.title, ({ tabId, title }) =>
-    mx.request('session.rename', { tabId, title }).catch((e) => mx.log('rename:', e.message)),
+  await sendOnce(
+    state.retitled,
+    state.links.retitles(sessions),
+    (w) => w.title,
+    ({ tabId, title }) => mx.request('session.rename', { tabId, title }).catch((e) => mx.log('rename:', e.message)),
   );
-  await sendOnce(state.tinted, state.links.tints(sessions), (w) => w.tint, ({ tabId, tint }) =>
-    mx.request('session.tint', { tabId, tint }).catch((e) => mx.log('tint:', e.message)),
+  await sendOnce(
+    state.tinted,
+    state.links.tints(sessions),
+    (w) => w.tint,
+    ({ tabId, tint }) => mx.request('session.tint', { tabId, tint }).catch((e) => mx.log('tint:', e.message)),
   );
   await mx.request('sidebar.update', sidebar(state.links, sessions, state.ui));
   if (!state.probed) {
@@ -501,7 +534,10 @@ async function createManager(context = {}) {
     const wanted = String(setting('managerModel', 'sonnet') || '').trim();
     const { tabId, model } = await modelOf.openClaude(request, params, wanted);
     node.tabId = tabId;
-    if (wanted && !model) await mx.request('window.showBanner', { text: `sessions: o gerente abriu no modelo padrão: a aba não ficou pronta a tempo para /model ${wanted}` }).catch(() => {});
+    if (wanted && !model)
+      await mx
+        .request('window.showBanner', { text: `sessions: o gerente abriu no modelo padrão: a aba não ficou pronta a tempo para /model ${wanted}` })
+        .catch(() => {});
     state.ui.focus = key;
     save();
   } catch (e) {
@@ -514,7 +550,9 @@ async function createManager(context = {}) {
 
 const exec = (cmd, args) =>
   new Promise((resolve) => {
-    execFile(cmd, args, { timeout: 8000 }, (err, stdout) => resolve({ code: err ? (Number.isInteger(err.code) ? err.code : 1) : 0, stdout: String(stdout || '') }));
+    execFile(cmd, args, { timeout: 8000 }, (err, stdout) =>
+      resolve({ code: err ? (Number.isInteger(err.code) ? err.code : 1) : 0, stdout: String(stdout || '') }),
+    );
   });
 
 const ctx = ({ tabId, cwd }) => ({
@@ -655,7 +693,8 @@ mx.onNotification('event', ({ type, tabId, name, payload }) => {
     else if (name === 'Stop' || name === 'SessionEnd') delete state.live[tabId];
     if (name === 'Stop') for (const ms of SUGGESTION_WAIT) setTimeout(schedule, ms);
     const own = name === 'UserPromptSubmit' ? fromUser(state.sent, tabId, (payload || {}).prompt) : null;
-    if (state.reporter) state.reporter.hook(name, payload, state.lastSessions.find((s) => s.id === tabId) || null, { byUser: name !== 'UserPromptSubmit' || Boolean(own) });
+    if (state.reporter)
+      state.reporter.hook(name, payload, state.lastSessions.find((s) => s.id === tabId) || null, { byUser: name !== 'UserPromptSubmit' || Boolean(own) });
     nodeHook(name, tabId, payload, own);
   }
   if (type === 'sidebar.shown' || type === 'hook' || String(type).startsWith('session.')) schedule();
@@ -667,7 +706,15 @@ const doctorData = (sessions) => doctor.report(findings(sessions), state.links, 
 async function openDoctor() {
   const sessions = await listSessions();
   state.doctor = true;
-  return mx.request('view.open', { viewId: DOCTOR, title: 'diagnóstico das sessões', modal: true, width: 760, height: 560, rfw: { library: LIBRARY, root: 'doctor' }, data: doctorData(sessions) });
+  return mx.request('view.open', {
+    viewId: DOCTOR,
+    title: 'diagnóstico das sessões',
+    modal: true,
+    width: 760,
+    height: 560,
+    rfw: { library: LIBRARY, root: 'doctor' },
+    data: doctorData(sessions),
+  });
 }
 
 /** "Arrumar tudo": only what the doctor marks safe (forget closed sessions, delete loose files). */
@@ -680,7 +727,15 @@ async function openCard(key) {
   const d = detail(state.links, key, await listSessions(), state.ui);
   if (!d) return null;
   state.modal = key;
-  return mx.request('view.open', { viewId: CARD + key, title: d.title, modal: true, width: 980, height: 720, rfw: { library: LIBRARY, root: 'detail' }, data: d });
+  return mx.request('view.open', {
+    viewId: CARD + key,
+    title: d.title,
+    modal: true,
+    width: 980,
+    height: 720,
+    rfw: { library: LIBRARY, root: 'detail' },
+    data: d,
+  });
 }
 
 /** Empties the field [id] (a card key or "tell-<key>") and closes the big editor that was showing it. */
@@ -896,7 +951,10 @@ async function onCard(verb, key, values) {
 /** The PR [i] the conversation of the tab [tabId] cited (the footer of its card). */
 async function openCitedPr(tabId, i) {
   const s = (await listSessions()).find((x) => x.id === tabId);
-  const prs = (s && s.facts && s.facts.prs && s.facts.prs.length ? s.facts.prs : ((s && s.reply && s.reply.links) || []).filter((l) => /\/pull\/\d+/.test(l.url || ''))) || [];
+  const prs =
+    (s && s.facts && s.facts.prs && s.facts.prs.length
+      ? s.facts.prs
+      : ((s && s.reply && s.reply.links) || []).filter((l) => /\/pull\/\d+/.test(l.url || ''))) || [];
   return prs[i] ? mx.request('window.openUrl', { url: prs[i].url }) : null;
 }
 
@@ -1016,7 +1074,7 @@ async function renameManager(key) {
   if (!name || !state.links.nodes[key]) return null;
   n.name = name;
   save();
-  const s = (await mx.request('sessions.list') || []).find((x) => x.id === n.tabId && isOpen(x));
+  const s = ((await mx.request('sessions.list')) || []).find((x) => x.id === n.tabId && isOpen(x));
   if (s) await mx.request('session.rename', { tabId: s.id, title: tinted(name, n.color, true) }).catch((e) => mx.log('rename:', e.message));
   return schedule();
 }
@@ -1039,9 +1097,7 @@ async function removeManager(key) {
   const p = manager.plan(state.links, key, await listSessions());
   if (busy(p)) throw new Error(`o gerente ${name} voltou a trabalhar; nada foi removido`);
   const loose = choice === 'release' ? [...p.close, ...p.release] : [...p.release];
-  const closing = choice === 'close'
-    ? p.close.map(({ session: s }) => ({ s, h: endTab(s, 'você, removendo o gerente') }))
-    : [];
+  const closing = choice === 'close' ? p.close.map(({ session: s }) => ({ s, h: endTab(s, 'você, removendo o gerente') })) : [];
   manager.drop(state.links, key);
   if (state.current === key) state.current = ALL;
   save();
@@ -1058,9 +1114,10 @@ async function removeManager(key) {
   }
   if (closing.length) save();
   for (const { session: s } of loose) await release(s);
-  const text = choice === 'close'
-    ? `gerente ${name} removido: ${closed} ${closed === 1 ? 'aba fechada e guardada' : 'abas fechadas e guardadas'} nos relatórios${loose.length ? `; ${loose.length} ${loose.length === 1 ? 'ficou aberta' : 'ficaram abertas'}, fora da árvore` : ''}`
-    : `gerente ${name} removido: ${loose.length} ${loose.length === 1 ? 'aba solta' : 'abas soltas'} da árvore`;
+  const text =
+    choice === 'close'
+      ? `gerente ${name} removido: ${closed} ${closed === 1 ? 'aba fechada e guardada' : 'abas fechadas e guardadas'} nos relatórios${loose.length ? `; ${loose.length} ${loose.length === 1 ? 'ficou aberta' : 'ficaram abertas'}, fora da árvore` : ''}`
+      : `gerente ${name} removido: ${loose.length} ${loose.length === 1 ? 'aba solta' : 'abas soltas'} da árvore`;
   return mx.request('window.showBanner', { text }).catch(() => {});
 }
 

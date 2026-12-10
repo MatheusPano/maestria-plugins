@@ -31,7 +31,19 @@ class Revival {
    * [request](method, params) and [list]() talk to the app; [midTurn](session) says whether the restored conversation was
    * in a turn when it died (the hooks' busy, kept in the report draft or line); [resumed](sessionId) marks its report line.
    */
-  constructor({ request, list, midTurn = () => false, resumed = () => {}, wait = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, batch = BATCH, settleMs = SETTLE_MS, pollMs = POLL_MS, changed = () => {}, log = () => {} }) {
+  constructor({
+    request,
+    list,
+    midTurn = () => false,
+    resumed = () => {},
+    wait = (ms) => new Promise((r) => setTimeout(r, ms)),
+    now = Date.now,
+    batch = BATCH,
+    settleMs = SETTLE_MS,
+    pollMs = POLL_MS,
+    changed = () => {},
+    log = () => {},
+  }) {
     Object.assign(this, { request, list, midTurn, resumed, wait, now, batch, settleMs, pollMs, changed, log });
     this.known = new Map();
     this.keys = new Map();

@@ -70,7 +70,10 @@ test('the hooks fill the draft: goal is the first prompt, the last prompt and th
   assert.deepEqual([d.goal.slice(0, 10), d.lastPrompt, d.turns, d.busy, d.lastEventAt], ['gera o CSV', 'roda os testes de novo', 2, true, 5]);
   reports.applyHook(d, 'SessionEnd', { reason: 'other' }, 6);
   assert.deepEqual([d.busy, d.endReason], [true, 'other'], 'a signal does not close the turn');
-  reports.addPrs(d, [{ url: 'https://github.com/o/r/pull/9#x', label: 'PR #9 · r' }, { url: 'https://github.com/o/r/compare/a...b', label: 'abrir PR · r' }]);
+  reports.addPrs(d, [
+    { url: 'https://github.com/o/r/pull/9#x', label: 'PR #9 · r' },
+    { url: 'https://github.com/o/r/compare/a...b', label: 'abrir PR · r' },
+  ]);
   assert.deepEqual(d.prs, [{ url: 'https://github.com/o/r/pull/9', label: 'PR #9 · r', state: null }]);
 });
 
@@ -87,7 +90,10 @@ test('the last prompt, its time, the turn end and an error stay in the draft and
   a.hook('StopFailure', { session_id: 'a', error: 'rate_limit' }, tab);
   const b = reporter(dir, { now });
   const d = b.factsOf('a');
-  assert.deepEqual([d.goal, d.lastPrompt.slice(0, 22), d.lastPrompt.length, d.fullPrompt.length > 600, d.promptAt, d.stopAt, d.error], ['gera o CSV', 'roda os testes de novo', 300, true, at(9, 10, 1), at(9, 10, 2), { text: 'rate_limit', at: at(9, 10, 2) }]);
+  assert.deepEqual(
+    [d.goal, d.lastPrompt.slice(0, 22), d.lastPrompt.length, d.fullPrompt.length > 600, d.promptAt, d.stopAt, d.error],
+    ['gera o CSV', 'roda os testes de novo', 300, true, at(9, 10, 1), at(9, 10, 2), { text: 'rate_limit', at: at(9, 10, 2) }],
+  );
   b.hook('UserPromptSubmit', { session_id: 'a', prompt: 'tenta de novo' }, tab);
   assert.equal(b.factsOf('a').error, undefined, 'a new prompt clears the error');
   assert.equal(b.factsOf('nope'), null);
@@ -234,14 +240,21 @@ test('across a plugin restart after a reboot, the live drafts become reboot line
   now.set(boot + 2 * MIN);
   const b = reporter(dir, { now, btime: () => boot });
   const ended = b.sweepReboot();
-  assert.deepEqual(ended.map((l) => [l.sessionId, l.outcome, l.midTurn, l.end]).sort(), [['busy', 'reboot', true, boot], ['idle', 'reboot', false, boot]]);
+  assert.deepEqual(ended.map((l) => [l.sessionId, l.outcome, l.midTurn, l.end]).sort(), [
+    ['busy', 'reboot', true, boot],
+    ['idle', 'reboot', false, boot],
+  ]);
   assert.deepEqual(Object.keys(new ReportStore(dir).loadLive()), ['sleeps']);
   const md = fs.readFileSync(path.join(dir, '2026-12-05.md'), 'utf8');
   assert.match(md, /interrompida 2 \(reboot 12:39\)/);
   assert.match(md, /— interrompida pelo reboot, no meio do turno\n/);
   assert.match(md, /— interrompida pelo reboot, ociosa\n/);
 
-  const restored = [s('busy', { hibernated: true, status: 'ended' }), s('idle', { hibernated: true, status: 'ended' }), s('sleeps', { hibernated: true, status: 'ended' })];
+  const restored = [
+    s('busy', { hibernated: true, status: 'ended' }),
+    s('idle', { hibernated: true, status: 'ended' }),
+    s('sleeps', { hibernated: true, status: 'ended' }),
+  ];
   b.observe(restored);
   now.add(2 * MIN);
   assert.deepEqual(b.observe(restored), [], 'restored hibernated tabs are not ended again');
@@ -273,10 +286,17 @@ test('without a reboot, a process that died shows as interrupted mid-turn or as 
   const list = [s('mid', { exited: true, status: 'ended' }), s('calm', { exited: true, status: 'ended' }), s('quit', { exited: true, status: 'ended' })];
   assert.deepEqual(b.observe(list), [], 'one read is not enough');
   const ended = b.observe(list);
-  assert.deepEqual(ended.map((e) => [e.line.sessionId, e.line.outcome, e.closed]).sort(), [['calm', 'crash', false], ['mid', 'interrupted', false], ['quit', 'closed', false]]);
+  assert.deepEqual(ended.map((e) => [e.line.sessionId, e.line.outcome, e.closed]).sort(), [
+    ['calm', 'crash', false],
+    ['mid', 'interrupted', false],
+    ['quit', 'closed', false],
+  ]);
   assert.deepEqual(b.observe(list), [], 'a tab missing for less than a minute in a run that never saw it is not ended');
   now.add(MIN);
-  assert.deepEqual(b.observe(list).map((e) => [e.line.sessionId, e.line.outcome]), [['gone', 'crash']]);
+  assert.deepEqual(
+    b.observe(list).map((e) => [e.line.sessionId, e.line.outcome]),
+    [['gone', 'crash']],
+  );
 });
 
 test('a tab closed while the plugin watches is "closed by you"; a flicker in one read is not', () => {
@@ -299,7 +319,15 @@ test('closing on purpose writes the line at once, undo takes it back, and the fa
     task: async () => 'STARTED',
   };
   const r = reporter(tmp(), { now, facts: fake, tokens: async () => 1234 });
-  const s = { id: 't', kind: 'claude', title: 'x', sessionId: 'a', status: 'idle', branch: 'feature/x', reply: { text: 'PR https://github.com/o/r/pull/3', at: 1, links: [{ url: 'https://github.com/o/r/pull/3', label: 'PR #3 · r' }] } };
+  const s = {
+    id: 't',
+    kind: 'claude',
+    title: 'x',
+    sessionId: 'a',
+    status: 'idle',
+    branch: 'feature/x',
+    reply: { text: 'PR https://github.com/o/r/pull/3', at: 1, links: [{ url: 'https://github.com/o/r/pull/3', label: 'PR #3 · r' }] },
+  };
   const h = r.close(s, 'você, no painel');
   assert.equal(h.line.outcome, 'closed');
   r.undo(h);
@@ -313,10 +341,49 @@ test('closing on purpose writes the line at once, undo takes it back, and the fa
 
 test('the history of links.json moves into the day files once, with the outcome the data allows', () => {
   const now = clock(at(9, 12, 0));
-  const links = new Links({ nodes: { n1: { tabId: 'g', name: 'tarefas', manager: true, color: 'blue' } }, history: [
-    { id: 'h1', at: at(8, 15, 0), by: 'gerente tarefas', key: 'n2', root: 'n1', name: 'TASK#1 a', task: 'TASK#1', state: 'done', headline: 'feito', why: 'PR #2 mergeado', reply: 'ok', prs: [{ url: 'https://github.com/o/r/pull/2', label: 'PR #2' }], branch: 'b', cwd: '/r', sessionId: 's1', color: 'blue' },
-    { id: 'h2', at: at(7, 9, 0), by: 'você, na aba', key: null, root: null, name: 'solta', task: null, state: null, headline: '', why: '', reply: '', prs: [], branch: '', cwd: '', sessionId: 's2' },
-  ] }, now);
+  const links = new Links(
+    {
+      nodes: { n1: { tabId: 'g', name: 'tarefas', manager: true, color: 'blue' } },
+      history: [
+        {
+          id: 'h1',
+          at: at(8, 15, 0),
+          by: 'gerente tarefas',
+          key: 'n2',
+          root: 'n1',
+          name: 'TASK#1 a',
+          task: 'TASK#1',
+          state: 'done',
+          headline: 'feito',
+          why: 'PR #2 mergeado',
+          reply: 'ok',
+          prs: [{ url: 'https://github.com/o/r/pull/2', label: 'PR #2' }],
+          branch: 'b',
+          cwd: '/r',
+          sessionId: 's1',
+          color: 'blue',
+        },
+        {
+          id: 'h2',
+          at: at(7, 9, 0),
+          by: 'você, na aba',
+          key: null,
+          root: null,
+          name: 'solta',
+          task: null,
+          state: null,
+          headline: '',
+          why: '',
+          reply: '',
+          prs: [],
+          branch: '',
+          cwd: '',
+          sessionId: 's2',
+        },
+      ],
+    },
+    now,
+  );
   const dir = tmp();
   const r = reporter(dir, { now, links });
   assert.equal(r.migrate(), true);
@@ -335,21 +402,57 @@ test('the history of links.json moves into the day files once, with the outcome 
 test('the Relatórios lane shows one day with its counts, resume per line, and moves day by day', () => {
   const now = at(9, 15, 0);
   const store = new ReportStore(tmp());
-  store.add(reports.lineOf({ sessionId: 's1', name: 'TASK#3 painel', task: { number: 'TASK#3', state: 'FINISHED' }, root: 'n1', goal: 'faz o painel', lastReply: 'Pronto.', prs: [{ url: 'u', label: 'PR #4 · r', state: 'MERGED' }], commits: { hashes: ['a', 'b'], unpushed: ['b'] } }, { end: at(9, 14, 0), outcome: 'done', by: 'você, no painel' }));
+  store.add(
+    reports.lineOf(
+      {
+        sessionId: 's1',
+        name: 'TASK#3 painel',
+        task: { number: 'TASK#3', state: 'FINISHED' },
+        root: 'n1',
+        goal: 'faz o painel',
+        lastReply: 'Pronto.',
+        prs: [{ url: 'u', label: 'PR #4 · r', state: 'MERGED' }],
+        commits: { hashes: ['a', 'b'], unpushed: ['b'] },
+      },
+      { end: at(9, 14, 0), outcome: 'done', by: 'você, no painel' },
+    ),
+  );
   store.add(reports.lineOf({ sessionId: 's2', name: 'outra', root: 'n2' }, { end: at(9, 13, 0), outcome: 'reboot', midTurn: false, rebootAt: at(9, 13, 0) }));
   store.add(reports.lineOf({ sessionId: 's3', name: 'ontem' }, { end: at(8, 10, 0), outcome: 'crash' }));
   const v = reportView.view(store, { now });
   assert.deepEqual([v.count, v.day, v.prevLabel, v.hasNext], ['2', 'hoje · quarta 09/12', '‹ ontem', false]);
-  assert.deepEqual(v.counts.map((c) => [c.text, c.tone]), [['concluiu 1', 'green'], ['interrompida 1 (reboot 13:00)', 'red']]);
+  assert.deepEqual(
+    v.counts.map((c) => [c.text, c.tone]),
+    [
+      ['concluiu 1', 'green'],
+      ['interrompida 1 (reboot 13:00)', 'red'],
+    ],
+  );
   const [row] = v.rows;
-  assert.deepEqual([row.time, row.badge, row.task, row.title, row.goal, row.reply, row.resume], ['14:00', 'concluiu', '#3', 'painel', 'faz o painel', 'Pronto.', `reopen:2026-12-09:${row.resume.split(':')[2]}`]);
-  assert.deepEqual(row.facts.map((f) => f.label), ['2 commits, não enviados', 'PR #4 · r (mergeado)', 'TASK#3 (finalizada)']);
+  assert.deepEqual(
+    [row.time, row.badge, row.task, row.title, row.goal, row.reply, row.resume],
+    ['14:00', 'concluiu', '#3', 'painel', 'faz o painel', 'Pronto.', `reopen:2026-12-09:${row.resume.split(':')[2]}`],
+  );
+  assert.deepEqual(
+    row.facts.map((f) => f.label),
+    ['2 commits, não enviados', 'PR #4 · r (mergeado)', 'TASK#3 (finalizada)'],
+  );
   assert.equal(v.rows[1].badge, 'interrompida pelo reboot, ociosa');
-  assert.deepEqual(reportView.view(store, { now, current: 'n2' }).rows.map((r) => r.title), ['outra'], 'a manager sees its own lines');
+  assert.deepEqual(
+    reportView.view(store, { now, current: 'n2' }).rows.map((r) => r.title),
+    ['outra'],
+    'a manager sees its own lines',
+  );
   const y = reportView.view(store, { day: '2026-12-08', now });
   assert.deepEqual([y.day, y.rows.map((r) => r.badge), y.hasNext, y.nextLabel], ['ontem · terça 08/12', ['crash'], true, 'hoje ›']);
   assert.deepEqual(reportView.view(store, { day: '2026-12-01', now }).rows, []);
-  assert.deepEqual(reportView.pickItems(store, now).map((i) => [i.value, i.detail]), [['2026-12-09', 'concluiu 1 · interrompida 1 (reboot 13:00)'], ['2026-12-08', 'crash 1']]);
+  assert.deepEqual(
+    reportView.pickItems(store, now).map((i) => [i.value, i.detail]),
+    [
+      ['2026-12-09', 'concluiu 1 · interrompida 1 (reboot 13:00)'],
+      ['2026-12-08', 'crash 1'],
+    ],
+  );
   assert.equal(reportView.view(store, { current: ALL, now }).rows.length, 2);
 });
 
@@ -372,13 +475,26 @@ test('facts: commits of the branch since the start with the unpushed ones, PR st
       if (cmd === 'gh') {
         calls++;
         assert.deepEqual(args.slice(-2), ['--json', 'state,mergedAt,statusCheckRollup,headRefName']);
-        return { code: 0, stdout: JSON.stringify({ state: 'OPEN', mergedAt: null, statusCheckRollup: [{ status: 'IN_PROGRESS', conclusion: '' }], headRefName: 'feature/TASK#1' }) };
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            state: 'OPEN',
+            mergedAt: null,
+            statusCheckRollup: [{ status: 'IN_PROGRESS', conclusion: '' }],
+            headRefName: 'feature/TASK#1',
+          }),
+        };
       }
       return exec(cmd, args);
     },
     fetcher: async (url, headers) => {
       assert.deepEqual([url, headers], ['https://w/v1/tasks?search=96435&count=50', { Authorization: 'Bearer k' }]);
-      return { data: [{ taskNumber: 964350, type: 'TASK', status: 'FINISHED' }, { taskNumber: 96435, type: 'TASK', status: 'STARTED' }] };
+      return {
+        data: [
+          { taskNumber: 964350, type: 'TASK', status: 'FINISHED' },
+          { taskNumber: 96435, type: 'TASK', status: 'STARTED' },
+        ],
+      };
     },
     wiboor: () => ({ base: 'https://w/v1', header: 'Authorization', value: 'Bearer k' }),
     now,
@@ -393,7 +509,14 @@ test('facts: commits of the branch since the start with the unpushed ones, PR st
   assert.equal(await f.task('TASK#96435'), 'STARTED');
   const none = facts({ exec, wiboor: () => null, now });
   assert.equal(await none.task('TASK#1'), null, 'without a key the task is no fact');
-  const failing = facts({ exec, fetcher: async () => { throw new Error('down'); }, wiboor: () => ({ base: 'b', header: 'h', value: 'v' }), now });
+  const failing = facts({
+    exec,
+    fetcher: async () => {
+      throw new Error('down');
+    },
+    wiboor: () => ({ base: 'b', header: 'h', value: 'v' }),
+    now,
+  });
   assert.equal(await failing.task('TASK#1'), null);
 });
 
@@ -417,7 +540,10 @@ test('closing the last tab ends it on the next empty reads', () => {
   const r = reporter(tmp(), { now });
   r.observe([{ id: 't', kind: 'claude', title: 'x', sessionId: 'a', status: 'idle' }]);
   r.observe([]);
-  assert.deepEqual(r.observe([]).map((e) => e.line.outcome), ['closed']);
+  assert.deepEqual(
+    r.observe([]).map((e) => e.line.outcome),
+    ['closed'],
+  );
 });
 
 test('the PRs of the reply reach the draft even when the Stop payload carries the reply text', () => {
@@ -426,7 +552,10 @@ test('the PRs of the reply reach the draft even when the Stop payload carries th
   const r = reporter(tmp(), { now, readReply: () => reply });
   r.hook('UserPromptSubmit', { session_id: 'a', prompt: 'x' }, null);
   r.hook('Stop', { session_id: 'a', last_assistant_message: 'PR aberto: https://github.com/o/r/pull/7' }, null);
-  assert.deepEqual(r.drafts.a.prs.map((p) => p.url), ['https://github.com/o/r/pull/7']);
+  assert.deepEqual(
+    r.drafts.a.prs.map((p) => p.url),
+    ['https://github.com/o/r/pull/7'],
+  );
   assert.equal(r.drafts.a.lastReply, 'PR aberto: https://github.com/o/r/pull/7');
 });
 
@@ -445,7 +574,8 @@ test('a close takes the node conversation and folder from the tree; a manager cl
 test('the token total reads a transcript once even when asked twice at the same time', async () => {
   const { totals } = require('../lib/usage');
   const file = path.join(tmp(), 't.jsonl');
-  const row = (id, n) => JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), message: { id, usage: { input_tokens: n, output_tokens: 1 } } });
+  const row = (id, n) =>
+    JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), message: { id, usage: { input_tokens: n, output_tokens: 1 } } });
   fs.writeFileSync(file, `${row('m1', 10)}\n${row('m2', 20)}\n${row('m3', 30)}\n`);
   const total = totals(() => file, 50);
   assert.deepEqual(await Promise.all([total('s'), total('s')]), [63, 63]);
@@ -465,10 +595,17 @@ test('the sidebar never calls a hibernated tab "encerrada" and links today\'s re
   ];
   const { blocks } = sidebar(links, sessions, { reportsToday: 3 }, at(9, 10, 0));
   const items = blocks.flatMap((b) => b.items || []);
-  assert.equal(items.some((i) => /Encerrada/.test(i.subtitle || '')), false);
+  assert.equal(
+    items.some((i) => /Encerrada/.test(i.subtitle || '')),
+    false,
+  );
   assert.ok(items.some((i) => i.title === 'solta' && i.subtitle === 'Hibernada'));
   assert.ok(items.some((i) => i.title === 'hoje · 3 conversas' && i.action === 'reports:today:show'));
-  assert.ok(sidebar(links, sessions, {}, at(9, 10, 0)).blocks.flatMap((b) => b.items || []).some((i) => i.title === 'hoje · nenhuma conversa'));
+  assert.ok(
+    sidebar(links, sessions, {}, at(9, 10, 0))
+      .blocks.flatMap((b) => b.items || [])
+      .some((i) => i.title === 'hoje · nenhuma conversa'),
+  );
 });
 
 test('a /clear ends the old conversation without saying the tab closed; a straggler hook does not bring it back', () => {
@@ -522,19 +659,41 @@ test('a day file that cannot be written is reported and does not stop the end of
   }
 });
 
-test('a PR is the conversation\'s own when it created it with gh pr create or a prompt to it cited it; a reply only cites', () => {
+test("a PR is the conversation's own when it created it with gh pr create or a prompt to it cited it; a reply only cites", () => {
   const d = reports.draftOf({ sessionId: 'a' }, 1);
   const url = (n) => `https://github.com/o/r/pull/${n}`;
   assert.equal(reports.applyHook(d, 'UserPromptSubmit', { prompt: `revise ${url(5)} e o https://github.com/o/r/compare/x` }, 2), true);
   reports.addPrs(d, [{ url: url(6) }, { url: url(5) }]);
-  const created = reports.applyHook(d, 'PostToolUse', { tool_name: 'Bash', tool_input: { command: "gh pr create --title 'x' --body \"$(cat <<'EOF'\nbody\nEOF\n)\"" }, tool_response: { stdout: `${url(7)}\n`, stderr: '' } }, 3);
+  const created = reports.applyHook(
+    d,
+    'PostToolUse',
+    {
+      tool_name: 'Bash',
+      tool_input: { command: "gh pr create --title 'x' --body \"$(cat <<'EOF'\nbody\nEOF\n)\"" },
+      tool_response: { stdout: `${url(7)}\n`, stderr: '' },
+    },
+    3,
+  );
   assert.equal(created, true, 'a new own PR is worth saving at once');
   reports.applyHook(d, 'PostToolUse', { tool_name: 'Bash', tool_input: { command: 'gh pr view 8' }, tool_response: { stdout: url(8) } }, 4);
-  reports.applyHook(d, 'PostToolUse', { tool_name: 'mcp__github__create_pull_request', tool_input: {}, tool_response: [{ type: 'text', text: JSON.stringify({ html_url: url(9) }) }] }, 5);
+  reports.applyHook(
+    d,
+    'PostToolUse',
+    { tool_name: 'mcp__github__create_pull_request', tool_input: {}, tool_response: [{ type: 'text', text: JSON.stringify({ html_url: url(9) }) }] },
+    5,
+  );
   reports.applyHook(d, 'UserPromptSubmit', { prompt: `<task-notification>${url(10)}</task-notification>` }, 6);
   reports.applyHook(d, 'UserPromptSubmit', { prompt: `[sessions] w (tabId w) asks: merge ${url(12)}?` }, 7);
   reports.addPrs(d, [{ url: url(6) }], true);
-  assert.deepEqual(d.prs.map((p) => [p.url.split('/').pop(), Boolean(p.own)]), [['5', true], ['6', true], ['7', true], ['9', true]]);
+  assert.deepEqual(
+    d.prs.map((p) => [p.url.split('/').pop(), Boolean(p.own)]),
+    [
+      ['5', true],
+      ['6', true],
+      ['7', true],
+      ['9', true],
+    ],
+  );
   reports.addPrs(d, [{ url: url(11) }]);
   assert.equal(d.prs.find((p) => p.url === url(11)).own, undefined, 'a PR only a reply cited is not its own');
 });
@@ -566,7 +725,12 @@ test('after a reboot the resumed draft keeps what you asked; a prompt you did no
   const dir = tmp();
   const now = clock(at(10, 9));
   const store = new ReportStore(dir);
-  store.add(reports.lineOf({ sessionId: 's1', name: 'curso 3966', goal: 'faz o questionário', lastPrompt: 'fez o questionario do curso?' }, { end: at(10, 8), outcome: 'reboot', rebootAt: at(10, 8) }));
+  store.add(
+    reports.lineOf(
+      { sessionId: 's1', name: 'curso 3966', goal: 'faz o questionário', lastPrompt: 'fez o questionario do curso?' },
+      { end: at(10, 8), outcome: 'reboot', rebootAt: at(10, 8) },
+    ),
+  );
   const r = reporter(dir, { now });
   r.hook('UserPromptSubmit', { session_id: 's1', prompt: 'O PC do William reiniciou e esta sessão foi restaurada.' }, null, { byUser: false });
   const d = r.drafts.s1;

@@ -20,7 +20,10 @@ test('an idle manager above the threshold is compacted, once per cooldown', () =
   const big = () => ({ context: 130000 });
   const opts = { threshold: 120000, now: NOW };
   assert.deepEqual(due(l, [session()], big, opts), ['g']);
-  assert.deepEqual(due(l, [session()], () => ({ context: 100000 }), opts), []);
+  assert.deepEqual(
+    due(l, [session()], () => ({ context: 100000 }), opts),
+    [],
+  );
   assert.deepEqual(due(l, [session()], big, { ...opts, compacted: new Map([['g', NOW - 60000]]) }), []);
   assert.deepEqual(due(l, [session()], big, { ...opts, compacted: new Map([['g', NOW - 16 * 60000]]) }), ['g']);
   assert.deepEqual(due(l, [session()], big, { ...opts, threshold: 0 }), []);
