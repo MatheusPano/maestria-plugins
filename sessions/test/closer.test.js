@@ -14,7 +14,16 @@ const finished = { prs: [], task: { number: 'TASK#7', state: 'FINISHED' }, stopA
 function setup() {
   const l = new Links({}, () => 0);
   const g = l.add({ tabId: 'g', name: 'maestria', manager: true });
-  const s = (id, facts, extra = {}) => ({ id, kind: 'claude', title: id, status: 'idle', sessionId: `s-${id}`, startedAt: new Date(NOW - 60 * MIN).toISOString(), facts, ...extra });
+  const s = (id, facts, extra = {}) => ({
+    id,
+    kind: 'claude',
+    title: id,
+    status: 'idle',
+    sessionId: `s-${id}`,
+    startedAt: new Date(NOW - 60 * MIN).toISOString(),
+    facts,
+    ...extra,
+  });
   return { l, g, s };
 }
 
@@ -39,7 +48,15 @@ test('closes only a conversation that concluded by fact, resting, out of focus a
     s('erro', { ...merged, error: { text: 'rate limit', at: NOW } }),
     s('sem-fatos', null),
   ];
-  assert.deepEqual(closer.due(l, sessions, NOW).map((d) => [d.session.id, d.task]), [['pr', null], ['task', 'TASK#7'], ['dorme', null], ['solta', null]]);
+  assert.deepEqual(
+    closer.due(l, sessions, NOW).map((d) => [d.session.id, d.task]),
+    [
+      ['pr', null],
+      ['task', 'TASK#7'],
+      ['dorme', null],
+      ['solta', null],
+    ],
+  );
 });
 
 test('a manager never closes by itself; a conversation resumed already concluded waits for a turn of its own', () => {
@@ -53,7 +70,10 @@ test('a manager never closes by itself; a conversation resumed already concluded
   assert.equal(closer.endedHere(resumed), false);
   assert.deepEqual(closer.due(l, [resumed], NOW), []);
   const turned = { ...resumed, facts: { ...merged, stopAt: NOW - 10 * 1000 } };
-  assert.deepEqual(closer.due(l, [turned], NOW).map((d) => d.session.id), ['r']);
+  assert.deepEqual(
+    closer.due(l, [turned], NOW).map((d) => d.session.id),
+    ['r'],
+  );
 });
 
 test('one notification per round: "<task> concluída, aba fechada", or the count', () => {

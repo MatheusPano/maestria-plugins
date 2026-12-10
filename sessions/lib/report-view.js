@@ -90,7 +90,11 @@ function pickItems(store, now = Date.now()) {
   return store.days().map((day) => ({
     value: day,
     label: dayLabel(day, today),
-    detail: reports.countsOf(store.readDay(day)).map((c) => c.text).join(' · ') || 'nenhuma',
+    detail:
+      reports
+        .countsOf(store.readDay(day))
+        .map((c) => c.text)
+        .join(' · ') || 'nenhuma',
   }));
 }
 

@@ -7,6 +7,7 @@ const { typeInto } = require('./wake');
 const { RESTING, PROMPT, agentsOf, commandsOf, behindOf, behind, running, plain } = require('./cards');
 const { stateOf, ownedPrs } = require('./state');
 const modelOf = require('./model');
+const pedidoTools = require('./pedido-tools');
 
 const CONFIRM_STEPS = 20;
 const CONFIRM_STEP_MS = 250;
@@ -112,12 +113,15 @@ function summary(s, links, sent, replyOf) {
 }
 
 /** The last reply joined to a stopped session, as the panel sees it (the state depends on it: a reply ending in a question). */
-const withReply = (s, replyOf) => (replyOf && !s.reply && s.sessionId && !s.needsYou && (RESTING.has(s.status) || s.hibernated) ? { ...s, reply: replyOf(s) } : s);
+const withReply = (s, replyOf) =>
+  replyOf && !s.reply && s.sessionId && !s.needsYou && (RESTING.has(s.status) || s.hibernated) ? { ...s, reply: replyOf(s) } : s;
 
 /** The messages sent with sessions_send that the session has not taken as a prompt yet (no prompt hook seen for them). */
 function queuedOf(sent, tabId) {
   const q = sent ? sent.status(tabId).queued : [];
-  return q.length ? { unconfirmedSends: q.map((m) => ({ text: m.text.length > 200 ? `${m.text.slice(0, 200)}…` : m.text, at: new Date(m.at).toISOString() })) } : {};
+  return q.length
+    ? { unconfirmedSends: q.map((m) => ({ text: m.text.length > 200 ? `${m.text.slice(0, 200)}…` : m.text, at: new Date(m.at).toISOString() })) }
+    : {};
 }
 
 const TEXT = 300;
@@ -177,7 +181,14 @@ async function list({ all: everything, mine }, ctx) {
     return ok({ sessions: out });
   }
   const me = ctx.links.byTab(ctx.tabId);
-  const tree = new Set(me ? ctx.links.subtree(me).slice(1).map((k) => ctx.links.nodes[k].tabId) : []);
+  const tree = new Set(
+    me
+      ? ctx.links
+          .subtree(me)
+          .slice(1)
+          .map((k) => ctx.links.nodes[k].tabId)
+      : [],
+  );
   const claude = open.filter((s) => s.kind === 'claude' && tree.has(s.id));
   const awake = claude.filter((s) => !s.hibernated);
   const sleeping = claude.length - awake.length;
@@ -288,7 +299,9 @@ async function close({ tabId: asked }, ctx) {
   }
   ctx.save();
   const body = `${entry.name}: ${ctx.report.summary(entry.line)}`;
-  await ctx.request('window.notify', { title: 'Sessão fechada pelo gerente', body }).catch(() => ctx.request('window.showBanner', { text: `fechada: ${body}` }).catch(() => {}));
+  await ctx
+    .request('window.notify', { title: 'Sessão fechada pelo gerente', body })
+    .catch(() => ctx.request('window.showBanner', { text: `fechada: ${body}` }).catch(() => {}));
   return ok({ ...moved(asked, tabId), closed: true });
 }
 
@@ -307,16 +320,21 @@ async function askManager({ question, context }, ctx) {
   if (!boss) throw new ToolError('This session has no manager: end your turn with the question to the user instead.');
   const now = Date.now();
   if (node.asking && now - node.asking.at < ASK_MS) {
-    throw new ToolError(`You already asked your manager at ${hm(node.asking.at)} and it has not answered yet: its answer arrives typed into this session. Wait for it, or end your turn with the question to the user.`);
+    throw new ToolError(
+      `You already asked your manager at ${hm(node.asking.at)} and it has not answered yet: its answer arrives typed into this session. Wait for it, or end your turn with the question to the user.`,
+    );
   }
   const sessions = await sessionsOf(ctx);
   const m = sessions.find((x) => x.id === boss.tabId && isOpen(x));
-  if (!m || m.kind !== 'claude') throw new ToolError('Your manager\'s tab is closed: end your turn with the question to the user instead.');
-  if (m.needsYou || PROMPT.has(m.status)) throw new ToolError('Your manager is waiting on the user (a permission or a question in its tab): end your turn with the question to the user instead.');
+  if (!m || m.kind !== 'claude') throw new ToolError("Your manager's tab is closed: end your turn with the question to the user instead.");
+  if (m.needsYou || PROMPT.has(m.status))
+    throw new ToolError('Your manager is waiting on the user (a permission or a question in its tab): end your turn with the question to the user instead.');
   const me = sessions.find((x) => x.id === ctx.tabId);
   const title = bare(me ? me.title : node.name) || node.name;
   const extra = String(context || '').trim();
-  const text = [`[sessions] ${title} (tabId ${ctx.tabId}) asks: ${body}`, extra && `context: ${extra}`, `Answer with sessions_send to tabId ${ctx.tabId}.`].filter(Boolean).join('\n');
+  const text = [`[sessions] ${title} (tabId ${ctx.tabId}) asks: ${body}`, extra && `context: ${extra}`, `Answer with sessions_send to tabId ${ctx.tabId}.`]
+    .filter(Boolean)
+    .join('\n');
   node.asking = { at: now, text: body.length > TEXT ? `${body.slice(0, TEXT)}…` : body };
   ctx.save();
   const sentAt = Date.now();
@@ -331,7 +349,16 @@ async function askManager({ question, context }, ctx) {
   return ok({ manager: bare(m.title), delivered, ...(delivered && running(m) ? { intoRunningTurn: true } : {}) });
 }
 
-const HANDLERS = { sessions_open: open, sessions_list: list, sessions_send: (a, ctx) => each(a, ctx, send), sessions_rename: rename, sessions_close: (a, ctx) => each(a, ctx, close), sessions_ask_manager: askManager, sessions_card: async () => ok({ ignored: true }) };
+const HANDLERS = {
+  sessions_open: open,
+  sessions_list: list,
+  sessions_send: (a, ctx) => each(a, ctx, send),
+  sessions_rename: rename,
+  sessions_close: (a, ctx) => each(a, ctx, close),
+  sessions_ask_manager: askManager,
+  sessions_card: async () => ok({ ignored: true }),
+  ...Object.fromEntries(Object.entries(pedidoTools.HANDLERS).map(([name, fn]) => [name, async (a, ctx) => ok(await fn(a, ctx))])),
+};
 
 async function handle(name, args, ctx) {
   const fn = HANDLERS[name];
@@ -340,7 +367,7 @@ async function handle(name, args, ctx) {
     return await fn(args || {}, ctx);
   } catch (e) {
     const msg = e && e.message ? e.message : String(e);
-    if (!(e instanceof ToolError) && ctx.log) ctx.log(`ferramenta ${name} falhou:`, msg);
+    if (!(e instanceof ToolError) && !(e instanceof pedidoTools.PedidoError) && ctx.log) ctx.log(`ferramenta ${name} falhou:`, msg);
     return fail(msg);
   }
 }

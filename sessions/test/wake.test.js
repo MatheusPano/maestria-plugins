@@ -41,11 +41,17 @@ test('acordada vale direto; a que não fica pronta ou some dá erro sem enviar',
   const live = { id: 't', status: 'ready' };
   const a = rig([]);
   await typeInto(a.io, live, 'x', { sleep });
-  assert.deepEqual(a.calls.map((c) => c.m), ['terminal.sendText']);
+  assert.deepEqual(
+    a.calls.map((c) => c.m),
+    ['terminal.sendText'],
+  );
 
   const slow = rig([{ id: 't', hibernated: false, exited: false, status: 'starting' }]);
   await assert.rejects(awake(slow.io, { id: 't', title: 'w', hibernated: true }, { sleep, timeout: 3, step: 1 }), /ainda está acordando.*NÃO foi enviada/);
-  assert.deepEqual(slow.calls.map((c) => c.m), ['session.wake']);
+  assert.deepEqual(
+    slow.calls.map((c) => c.m),
+    ['session.wake'],
+  );
 
   const gone = { calls: [], io: { request: async () => {}, list: async () => [] } };
   await assert.rejects(awake(gone.io, { id: 't', title: 'w', hibernated: true }, { sleep }), /fechou ao acordar/);
@@ -54,7 +60,10 @@ test('acordada vale direto; a que não fica pronta ou some dá erro sem enviar',
 test('acordou numa pergunta: não digita no meio dela', async () => {
   const { calls, io } = rig([{ id: 't', hibernated: false, exited: false, status: 'waitingPermission' }]);
   await assert.rejects(typeInto(io, { id: 't', title: 'w', hibernated: true }, 'x', { sleep }), /esperando você/);
-  assert.deepEqual(calls.map((c) => c.m), ['session.wake']);
+  assert.deepEqual(
+    calls.map((c) => c.m),
+    ['session.wake'],
+  );
 });
 
 test('processo que continua morto depois do acordar falha; a mesma aba não acorda duas vezes ao mesmo tempo', async () => {
@@ -79,8 +88,15 @@ test('right after the wake the old process exit and a late "ended" are transient
   ]);
   const ready = await awake(io, { id: 't', title: 'w', hibernated: true }, { sleep });
   assert.equal(ready.status, 'ready');
-  assert.deepEqual(calls.map((c) => c.m), ['session.wake']);
+  assert.deepEqual(
+    calls.map((c) => c.m),
+    ['session.wake'],
+  );
 
   const late = rig([{ id: 't', hibernated: false, exited: false, status: 'ended' }]);
-  await assert.rejects(awake(late.io, { id: 't', title: 'w', hibernated: true }, { sleep, timeout: 20, step: 1 }), /NÃO foi enviada/, 'never types into a tab still showing "ended"');
+  await assert.rejects(
+    awake(late.io, { id: 't', title: 'w', hibernated: true }, { sleep, timeout: 20, step: 1 }),
+    /NÃO foi enviada/,
+    'never types into a tab still showing "ended"',
+  );
 });

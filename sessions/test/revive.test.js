@@ -80,7 +80,11 @@ test('the parked restored tabs wake in batches of 4, each batch after the previo
   });
   await r.see(tabs.map((t) => ({ ...t })));
   assert.deepEqual(app.woken, ['tab-a', 'tab-b', 'tab-c', 'tab-d', 'tab-e', 'tab-f']);
-  assert.deepEqual(order.map(([, , starting]) => starting), [0, 1, 2, 3, 0, 1], 'the fifth waits for the first four');
+  assert.deepEqual(
+    order.map(([, , starting]) => starting),
+    [0, 1, 2, 3, 0, 1],
+    'the fifth waits for the first four',
+  );
   assert.deepEqual(resumed, ['a', 'b', 'c', 'd', 'e', 'f']);
   await r.see(tabs.map((t) => ({ ...t, hibernated: true })));
   assert.equal(app.woken.length, 6, 'a tab is woken once per death');
@@ -139,7 +143,10 @@ test('the sidebar never calls a restored tab "Encerrada" nor "Hibernada"', () =>
   links.add({ tabId: 'tab-busy', parent: g, name: 'busy' });
   const sessions = r.mark([{ id: 'g', kind: 'claude', title: 'g', status: 'idle', statusLabel: 'Ocioso' }, parked('busy'), parked('calm')]);
   const items = sidebar(links, sessions, {}, BOOT + MIN).blocks.flatMap((b) => b.items || []);
-  assert.equal(items.some((i) => /Encerrada|Hibernada/.test(i.subtitle || '')), false);
+  assert.equal(
+    items.some((i) => /Encerrada|Hibernada/.test(i.subtitle || '')),
+    false,
+  );
   assert.ok(items.some((i) => i.title === 'busy' && i.subtitle === 'Sua vez · interrompida pelo reboot de 05/12 12:39 — continuar?'));
   assert.ok(items.some((i) => i.title === 'calm' && i.subtitle === 'interrompida pelo reboot de 05/12 12:39'));
 });
@@ -161,10 +168,12 @@ test('the draft of a restored tab becomes the line of its death: a reboot at the
   assert.equal(b.midTurnOf(list[0]), true);
   assert.equal(b.midTurnOf(list[1]), false);
   const ended = b.observe(list);
-  assert.deepEqual(
-    ended.map((e) => [e.line.sessionId, e.line.outcome, e.line.midTurn, e.closed]).sort(),
-    [['busy', 'reboot', true, false], ['calm', 'reboot', false, false], ['idle', 'crash', false, false], ['mid', 'interrupted', true, false]],
-  );
+  assert.deepEqual(ended.map((e) => [e.line.sessionId, e.line.outcome, e.line.midTurn, e.closed]).sort(), [
+    ['busy', 'reboot', true, false],
+    ['calm', 'reboot', false, false],
+    ['idle', 'crash', false, false],
+    ['mid', 'interrupted', true, false],
+  ]);
   assert.equal(ended.find((e) => e.line.sessionId === 'busy').line.end, BOOT);
   assert.deepEqual(Object.keys(b.drafts), []);
   assert.deepEqual(b.observe(list), [], 'a restored tab ends once');

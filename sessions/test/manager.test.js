@@ -25,7 +25,11 @@ function tree() {
     gone: kid('gone', 'fechada'),
   };
   const since = { fresh: NOW - HOUR, old1: NOW - 130 * HOUR, old2: NOW - 424 * HOUR };
-  const facts = (id) => ({ prs: [{ url: `https://github.com/o/r/pull/${id.length}`, state: 'OPEN', ci: 'ok', own: true }], stopAt: since[id], lastEventAt: since[id] });
+  const facts = (id) => ({
+    prs: [{ url: `https://github.com/o/r/pull/${id.length}`, state: 'OPEN', ci: 'ok', own: true }],
+    stopAt: since[id],
+    lastEventAt: since[id],
+  });
   const sessions = [
     { id: 'g', kind: 'claude', title: '▲ [G] Bootcamp', status: 'idle', sessionId: 's-g', reply: { text: 'Abri as sessões.', at: NOW - 2 * HOUR } },
     ...['fresh', 'old1', 'old2'].map((id) => ({ id, kind: 'claude', title: id, status: 'idle', sessionId: `s-${id}`, facts: facts(id) })),
@@ -43,11 +47,17 @@ test('sidebar: sessions waiting past the limit leave the red count and the badge
   const items = blocks[1].items;
   assert.equal(items[0].subtitle, '1 sua vez · 1 rodando · 3 paradas', 'the closed tab sits with the stale ones');
   assert.equal(items[0].meta, '1');
-  assert.deepEqual(items.map((i) => i.title), ['Bootcamp', 'fresh', 'run', '3 paradas']);
+  assert.deepEqual(
+    items.map((i) => i.title),
+    ['Bootcamp', 'fresh', 'run', '3 paradas'],
+  );
   const fold = items.find((i) => i.action === `foldstale:${g}`);
   assert.deepEqual([fold.title, fold.subtitle, fold.expanded], ['3 paradas', 'Sua vez há mais de 1 dia, ou fechadas', false]);
   const open = sidebar(l, sessions, { staleMs: DAY, unfoldedStale: { [g]: true } }, NOW).blocks[1].items;
-  assert.deepEqual(open.map((i) => i.title), ['Bootcamp', 'fresh', 'run', 'old1', 'old2', 'fechada', 'esconder as paradas']);
+  assert.deepEqual(
+    open.map((i) => i.title),
+    ['Bootcamp', 'fresh', 'run', 'old1', 'old2', 'fechada', 'esconder as paradas'],
+  );
   const old = open.find((i) => i.title === 'old1');
   assert.deepEqual([old.subtitle, old.avatar.color, old.dim, old.meta], ['Sua vez · PR #4', 'faint', true, '5 d']);
   assert.ok(k.fresh);
@@ -58,10 +68,21 @@ test('sidebar: the manager menu renames, cleans its stale sessions and removes; 
   const sub = l.add({ tabId: 'sub', parent: g, name: 'sub', manager: true });
   l.add({ tabId: 'neta', parent: sub, name: 'neta' });
   const items = sidebar(l, sessions, {}, NOW).blocks[1].items;
-  assert.deepEqual(items[0].menu.map((m) => m.action), [`panel:${g}`, `mrename:${g}`, `mclean:${g}`, `mremove:${g}`]);
+  assert.deepEqual(
+    items[0].menu.map((m) => m.action),
+    [`panel:${g}`, `mrename:${g}`, `mclean:${g}`, `mremove:${g}`],
+  );
   const subRow = items.find((i) => i.title === 'sub');
-  assert.deepEqual(subRow.menu.map((m) => m.action), [`resume:${sub}`, `panel:${sub}`, `unlink:${sub}`]);
-  const closed = sidebar(l, sessions.filter((s) => s.id !== 'g'), {}, NOW).blocks[1].items[0];
+  assert.deepEqual(
+    subRow.menu.map((m) => m.action),
+    [`resume:${sub}`, `panel:${sub}`, `unlink:${sub}`],
+  );
+  const closed = sidebar(
+    l,
+    sessions.filter((s) => s.id !== 'g'),
+    {},
+    NOW,
+  ).blocks[1].items[0];
   assert.equal(closed.menu[0].action, `resume:${g}`);
 });
 
@@ -75,7 +96,10 @@ test('panel: stale cards leave "Sua vez" and the manager chip, behind a row that
   const off = col(board(l, g, sessions, {}, NOW));
   assert.deepEqual([off.count, off.stale], ['3', '']);
   const chips = panel(l, g, sessions, '', { staleMs: DAY }, NOW).data.managers;
-  assert.deepEqual(chips.map((c) => c.waiting), ['1', '1']);
+  assert.deepEqual(
+    chips.map((c) => c.waiting),
+    ['1', '1'],
+  );
   assert.equal(board(l, g, sessions, { staleMs: 6 * HOUR }, NOW).cols[0].stale, '2 paradas há mais de 6 h');
 });
 
@@ -89,28 +113,54 @@ test('a live prompt is never stale however old the last event; a fresh turn leav
   assert.equal(board(l, g, fresh, { staleMs: DAY }, NOW).cols[0].stale, '1 parada há mais de 1 dia', 'a reply today is not stale');
 });
 
-test('one manager\'s cleanup: only its tabs past the limit, open ones at rest included; the red ones come unpicked', () => {
+test("one manager's cleanup: only its tabs past the limit, open ones at rest included; the red ones come unpicked", () => {
   const { l, sessions } = tree();
   const other = { id: 'x', kind: 'claude', title: 'de fora', status: 'idle', hibernated: true, sessionId: 's-x' };
   const opts = (within) => ({ days: 3, now: NOW, within, touched: (s) => (s.id === 'x' ? NOW - 300 * HOUR : null) });
   const all = [...sessions, other];
-  assert.deepEqual(cleanup.candidates(l, all, opts(null)).map((c) => c.tabId), ['old2', 'x', 'old1'], 'no scope, every tab past the limit');
+  assert.deepEqual(
+    cleanup.candidates(l, all, opts(null)).map((c) => c.tabId),
+    ['old2', 'x', 'old1'],
+    'no scope, every tab past the limit',
+  );
   const within = new Set(['fresh', 'old1', 'old2', 'run', 'gone']);
   const mine = cleanup.candidates(l, all, opts(within));
-  assert.deepEqual(mine.map((c) => [c.tabId, c.sub, c.hold]), [['old2', 'revisar/mergear PR #4', true], ['old1', 'revisar/mergear PR #4', true]], 'the running, the recent and the outside one stay');
+  assert.deepEqual(
+    mine.map((c) => [c.tabId, c.sub, c.hold]),
+    [
+      ['old2', 'revisar/mergear PR #4', true],
+      ['old1', 'revisar/mergear PR #4', true],
+    ],
+    'the running, the recent and the outside one stay',
+  );
   assert.deepEqual([...cleanup.defaults(mine)], []);
 });
 
 test('removing a manager: closes what rests, releases what runs, drops what is closed; the confirmation says so', () => {
   const { l, g, k, sessions } = tree();
   const p = manager.plan(l, g, sessions);
-  assert.deepEqual(p.close.map((x) => x.key), [g, k.fresh, k.old1, k.old2]);
-  assert.deepEqual(p.release.map((x) => x.key), [k.run]);
-  assert.deepEqual(p.drop.map((x) => x.key), [k.gone]);
+  assert.deepEqual(
+    p.close.map((x) => x.key),
+    [g, k.fresh, k.old1, k.old2],
+  );
+  assert.deepEqual(
+    p.release.map((x) => x.key),
+    [k.run],
+  );
+  assert.deepEqual(
+    p.drop.map((x) => x.key),
+    [k.gone],
+  );
   const c = manager.choices(l, g, p);
   assert.equal(c.title, 'remover o gerente Bootcamp');
-  assert.deepEqual(c.items.map((i) => i.value), ['close', 'release', 'cancel']);
-  assert.deepEqual(c.items.slice(0, 2).map((i) => i.label), ['fechar Bootcamp e as 5 sessões dele', 'soltar as 5 sessões da árvore e tirar o gerente']);
+  assert.deepEqual(
+    c.items.map((i) => i.value),
+    ['close', 'release', 'cancel'],
+  );
+  assert.deepEqual(
+    c.items.slice(0, 2).map((i) => i.label),
+    ['fechar Bootcamp e as 5 sessões dele', 'soltar as 5 sessões da árvore e tirar o gerente'],
+  );
   assert.match(c.items[0].detail, /1 rodando ou com pergunta na aba fica aberta, fora da árvore/);
   manager.drop(l, g);
   assert.deepEqual(l.nodes, {});

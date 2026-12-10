@@ -29,12 +29,14 @@ function ago(ms, now) {
 function managersMenu(links, except) {
   const roots = links.roots().filter((k) => !except.includes(k));
   if (!roots.length) return [];
-  return [{
-    action: 'noop',
-    label: 'ligar ao gerente',
-    icon: 'link',
-    children: roots.map((k) => ({ action: `link:${k}`, label: bare(links.nodes[k].name) || k, tone: colorOf(links.nodes[k].color).hex })),
-  }];
+  return [
+    {
+      action: 'noop',
+      label: 'ligar ao gerente',
+      icon: 'link',
+      children: roots.map((k) => ({ action: `link:${k}`, label: bare(links.nodes[k].name) || k, tone: colorOf(links.nodes[k].color).hex })),
+    },
+  ];
 }
 
 /** The tab's status in words; a hibernated tab reports "ended" but its conversation is only asleep, or was cut by a reboot (`restored`). */
@@ -88,13 +90,14 @@ function managerItem(links, key, live, depth, staleMs, now) {
   const color = colorOf(node.color);
   const n = counts(links, key, live, staleMs, now);
   const parts = summaryOf(n);
-  const menu = depth > 0
-    ? [
-        ...(session ? [] : [{ action: `resume:${key}`, label: 'retomar a conversa', icon: 'play' }]),
-        { action: `panel:${key}`, label: 'abrir painel', icon: 'stack' },
-        { action: `unlink:${key}`, label: 'tirar da árvore', icon: 'remove' },
-      ]
-    : manager.menu(key, { open: Boolean(session), panel: true });
+  const menu =
+    depth > 0
+      ? [
+          ...(session ? [] : [{ action: `resume:${key}`, label: 'retomar a conversa', icon: 'play' }]),
+          { action: `panel:${key}`, label: 'abrir painel', icon: 'stack' },
+          { action: `unlink:${key}`, label: 'tirar da árvore', icon: 'remove' },
+        ]
+      : manager.menu(key, { open: Boolean(session), panel: true });
   return {
     title: bare(session ? session.title : node.name) || node.name,
     subtitle: session ? parts.join(' · ') || statusText(session) : ['fechada', ...parts].join(' · '),
@@ -206,7 +209,14 @@ function sidebar(links, sessions, ui = {}, now = Date.now()) {
     return n.parent ? groupOf(n, live, ui.staleMs || 0, now).red : Boolean(s && s.needsYou);
   }).length;
   const blocks = [
-    { type: 'header', title: 'Gerentes', actions: [{ action: 'doctor', icon: 'clean', tooltip: 'diagnóstico' }, { action: 'novo', icon: 'add', tooltip: 'novo gerente' }] },
+    {
+      type: 'header',
+      title: 'Gerentes',
+      actions: [
+        { action: 'doctor', icon: 'clean', tooltip: 'diagnóstico' },
+        { action: 'novo', icon: 'add', tooltip: 'novo gerente' },
+      ],
+    },
     {
       type: 'list',
       flat: true,
@@ -220,11 +230,28 @@ function sidebar(links, sessions, ui = {}, now = Date.now()) {
   }
   if (ui.parked) {
     blocks.push({ type: 'section', text: 'paradas' });
-    blocks.push({ type: 'list', flat: true, items: [{ title: cleanup.sidebarLine(ui.parked, ui.closeDays), subtitle: 'fechar e guardar nos relatórios', icon: 'clean', tone: 'faint', action: 'cleanup' }] });
+    blocks.push({
+      type: 'list',
+      flat: true,
+      items: [
+        { title: cleanup.sidebarLine(ui.parked, ui.closeDays), subtitle: 'fechar e guardar nos relatórios', icon: 'clean', tone: 'faint', action: 'cleanup' },
+      ],
+    });
   }
   blocks.push({ type: 'section', text: 'relatórios' });
   const lines = ui.reportsToday || 0;
-  blocks.push({ type: 'list', flat: true, items: [{ title: lines ? `hoje · ${lines} ${lines === 1 ? 'conversa' : 'conversas'}` : 'hoje · nenhuma conversa', icon: 'report', tone: 'faint', action: 'reports:today:show' }] });
+  blocks.push({
+    type: 'list',
+    flat: true,
+    items: [
+      {
+        title: lines ? `hoje · ${lines} ${lines === 1 ? 'conversa' : 'conversas'}` : 'hoje · nenhuma conversa',
+        icon: 'report',
+        tone: 'faint',
+        action: 'reports:today:show',
+      },
+    ],
+  });
   return { blocks, badge: waiting ? String(waiting) : '' };
 }
 

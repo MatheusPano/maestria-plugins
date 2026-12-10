@@ -17,7 +17,11 @@ function readWiboor(file) {
   try {
     const c = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!c.apiKey) return null;
-    return { base: String(c.baseUrl || 'https://api.azzimuti.com.br/v1').replace(/\/$/, ''), header: c.authHeader || 'Authorization', value: `${c.authScheme === undefined ? 'Bearer ' : c.authScheme}${c.apiKey}` };
+    return {
+      base: String(c.baseUrl || 'https://api.azzimuti.com.br/v1').replace(/\/$/, ''),
+      header: c.authHeader || 'Authorization',
+      value: `${c.authScheme === undefined ? 'Bearer ' : c.authScheme}${c.apiKey}`,
+    };
   } catch {
     return null;
   }
@@ -43,7 +47,13 @@ function cached(ttl, load, now) {
 
 /** [exec](cmd, args) resolves { code, stdout }; [fetcher](url, headers) resolves JSON. */
 function facts({ exec, fetcher = fetchJson, wiboor = () => readWiboor(wiboorConfigPath()), now = Date.now } = {}) {
-  const lines = (r) => (r.code === 0 ? r.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : []);
+  const lines = (r) =>
+    r.code === 0
+      ? r.stdout
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean)
+      : [];
 
   const emailOf = cached(10 * 60 * 1000, async (cwd) => lines(await exec('git', ['-C', cwd, 'config', 'user.email']))[0] || '', now);
 
@@ -62,22 +72,32 @@ function facts({ exec, fetcher = fetchJson, wiboor = () => readWiboor(wiboorConf
   }
 
   /** { state: OPEN | MERGED | CLOSED, ci: ok | running | failed | none, head: its branch } of the PR [url]. */
-  const pr = cached(PR_TTL, async (url) => {
-    const r = await exec('gh', ['pr', 'view', url, '--json', 'state,mergedAt,statusCheckRollup,headRefName']);
-    if (r.code !== 0) return null;
-    const j = JSON.parse(r.stdout);
-    return j.state ? { state: String(j.state).toUpperCase(), ci: ciOf(j.statusCheckRollup), ...(j.headRefName ? { head: String(j.headRefName) } : {}) } : null;
-  }, now);
+  const pr = cached(
+    PR_TTL,
+    async (url) => {
+      const r = await exec('gh', ['pr', 'view', url, '--json', 'state,mergedAt,statusCheckRollup,headRefName']);
+      if (r.code !== 0) return null;
+      const j = JSON.parse(r.stdout);
+      return j.state
+        ? { state: String(j.state).toUpperCase(), ci: ciOf(j.statusCheckRollup), ...(j.headRefName ? { head: String(j.headRefName) } : {}) }
+        : null;
+    },
+    now,
+  );
 
-  const task = cached(TASK_TTL, async (ref) => {
-    const auth = wiboor();
-    if (!auth) return null;
-    const [type, number] = ref.split('#');
-    const j = await fetcher(`${auth.base}/tasks?search=${encodeURIComponent(number)}&count=50`, { [auth.header]: auth.value });
-    const list = Array.isArray(j) ? j : (j && j.data) || [];
-    const hit = list.find((t) => String(t.taskNumber) === number && (!t.type || String(t.type).toUpperCase() === type));
-    return hit ? String(hit.status || '').toUpperCase() || null : null;
-  }, now);
+  const task = cached(
+    TASK_TTL,
+    async (ref) => {
+      const auth = wiboor();
+      if (!auth) return null;
+      const [type, number] = ref.split('#');
+      const j = await fetcher(`${auth.base}/tasks?search=${encodeURIComponent(number)}&count=50`, { [auth.header]: auth.value });
+      const list = Array.isArray(j) ? j : (j && j.data) || [];
+      const hit = list.find((t) => String(t.taskNumber) === number && (!t.type || String(t.type).toUpperCase() === type));
+      return hit ? String(hit.status || '').toUpperCase() || null : null;
+    },
+    now,
+  );
 
   return { commits, pr, task, hasWiboor: () => Boolean(wiboor()) };
 }

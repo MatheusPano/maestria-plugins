@@ -55,11 +55,17 @@ test('each plugin send is delivered when its own prompt hook arrives, also mid-t
   sent.note('t', 'use v2');
   now = 5;
   sent.note('t', 'actually,\nuse v3');
-  assert.deepEqual(sent.status('t').queued.map((m) => m.text), ['use v2', 'actually, use v3']);
+  assert.deepEqual(
+    sent.status('t').queued.map((m) => m.text),
+    ['use v2', 'actually, use v3'],
+  );
   assert.equal(fromUser(sent, 't', 'use v2'), null);
   assert.equal(sent.wasDelivered('t', 'use v2', 0), true);
   assert.equal(sent.wasDelivered('t', 'actually,\nuse v3', 5), false);
-  assert.deepEqual(sent.status('t').queued.map((m) => m.text), ['actually, use v3']);
+  assert.deepEqual(
+    sent.status('t').queued.map((m) => m.text),
+    ['actually, use v3'],
+  );
   assert.equal(fromUser(sent, 't', 'actually,\nuse v3'), null);
   assert.equal(sent.wasDelivered('t', 'actually, use v3', 5), true);
   assert.equal(sent.wasDelivered('t', 'use v2', 1), false, 'an older send of the same text does not confirm a newer one');
@@ -74,14 +80,24 @@ test('a slash command the plugin sent counts as delivered once it had time to ru
   const sent = new Sent(() => now);
   sent.note('t', '/compact');
   assert.equal(sent.wasDelivered('t', '/compact', 0), false);
-  assert.deepEqual(sent.status('t').queued.map((m) => m.text), ['/compact']);
+  assert.deepEqual(
+    sent.status('t').queued.map((m) => m.text),
+    ['/compact'],
+  );
   now = 3000;
   assert.equal(sent.wasDelivered('t', '/compact', 0), true);
   assert.deepEqual(sent.status('t').queued, []);
-  assert.deepEqual(sent.status('t').delivered.map((m) => m.text), ['/compact']);
+  assert.deepEqual(
+    sent.status('t').delivered.map((m) => m.text),
+    ['/compact'],
+  );
   sent.note('t', '/model sonnet', false);
   now = 9000;
-  assert.deepEqual(sent.status('t').delivered.map((m) => m.text), ['/compact'], 'text left in the prompt is not a run command');
+  assert.deepEqual(
+    sent.status('t').delivered.map((m) => m.text),
+    ['/compact'],
+    'text left in the prompt is not a run command',
+  );
 });
 
 test('a prompt that starts with a path is not a slash command', () => {

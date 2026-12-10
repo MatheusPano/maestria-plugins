@@ -86,7 +86,11 @@ async function flushPending({ links, sessions, request, list, notice, boot, now 
     let m = parent && (await fresh(io, parent.tabId));
     if (m && m.hibernated) m = await awake(io, m, wait);
     if (m && !m.focused && !PROMPT.has(m.status)) {
-      await request('terminal.sendText', { tabId: m.id, text: `[resposta do usuário no cartão de ${title}, guardada às ${clock(items[0].at)} (${route.why})] ${joined(items)}`, submit: true });
+      await request('terminal.sendText', {
+        tabId: m.id,
+        text: `[resposta do usuário no cartão de ${title}, guardada às ${clock(items[0].at)} (${route.why})] ${joined(items)}`,
+        submit: true,
+      });
       done('manager');
       continue;
     }

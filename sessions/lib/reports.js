@@ -60,7 +60,26 @@ function toolLine(payload) {
 }
 
 function draftOf({ sessionId, tabId = null, name = '', cwd = '', branch = '' }, now) {
-  return { v: 2, sessionId, tabId, name, cwd, branch, start: now, lastEventAt: now, turns: 0, busy: false, goal: '', lastPrompt: '', lastReply: '', lastTool: null, tokens: 0, prs: [], task: null, commits: null };
+  return {
+    v: 2,
+    sessionId,
+    tabId,
+    name,
+    cwd,
+    branch,
+    start: now,
+    lastEventAt: now,
+    turns: 0,
+    busy: false,
+    goal: '',
+    lastPrompt: '',
+    lastReply: '',
+    lastTool: null,
+    tokens: 0,
+    prs: [],
+    task: null,
+    commits: null,
+  };
 }
 
 /** Folds one hook into the draft ([byUser] false: a prompt you did not type keeps the one you did); true when the change is worth persisting now (a turn opened or closed). */
@@ -273,7 +292,9 @@ function timesText(line) {
     line.start ? duration(line.end - line.start) : '',
     line.turns ? `${line.turns} ${line.turns === 1 ? 'turno' : 'turnos'}` : '',
     tokensText(line.tokens),
-  ].filter(Boolean).join(' · ');
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 function section(line) {
@@ -299,7 +320,9 @@ function section(line) {
 /** The day's markdown: header with the counts, then one section per end, newest first. */
 function render(day, lines) {
   const sorted = [...lines].sort((a, b) => b.end - a.end);
-  const counts = countsOf(sorted).map((c) => c.text).join(' · ');
+  const counts = countsOf(sorted)
+    .map((c) => c.text)
+    .join(' · ');
   return [`# Sessões · ${day} (${weekday(day)})`, counts || 'nenhuma conversa terminou', '', ...sorted.map((l) => `${section(l)}\n`)].join('\n');
 }
 

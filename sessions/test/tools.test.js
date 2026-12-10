@@ -86,12 +86,20 @@ test('um filho que abre outra sessão passa a mesma cor adiante, sem renomear de
   };
   const res = await tools.handle('sessions_open', { cwd: '/srv/app', name: 'neto' }, ctx);
   assert.equal(body(res).color, 'red');
-  assert.equal(ctx.calls.some((c) => c.method === 'session.rename'), false);
+  assert.equal(
+    ctx.calls.some((c) => c.method === 'session.rename'),
+    false,
+  );
   assert.equal(ctx.links.nodes[ctx.links.byTab('tab10')].parent, ctx.links.byTab('tab9'));
 });
 
 test('gerentes diferentes ganham cores diferentes', async () => {
-  const ctx = makeCtx({ sessions: [{ id: 'me', title: 'a' }, { id: 'other', title: 'b' }] });
+  const ctx = makeCtx({
+    sessions: [
+      { id: 'me', title: 'a' },
+      { id: 'other', title: 'b' },
+    ],
+  });
   await tools.handle('sessions_open', { cwd: '/srv/app', name: 'x' }, ctx);
   ctx.tabId = 'other';
   const res = await tools.handle('sessions_open', { cwd: '/srv/app', name: 'y' }, ctx);
@@ -131,7 +139,13 @@ test('sessions_open falha quando a Maestria não devolve tabId', async () => {
 
 test('erro da Maestria vira resultado de erro e vai pro log', async () => {
   const logged = [];
-  const ctx = makeCtx({ tabId: null, request: async () => { throw new Error('sem permissão sessions.create'); }, log: (...a) => logged.push(a.join(' ')) });
+  const ctx = makeCtx({
+    tabId: null,
+    request: async () => {
+      throw new Error('sem permissão sessions.create');
+    },
+    log: (...a) => logged.push(a.join(' ')),
+  });
   const res = await tools.handle('sessions_open', { cwd: '/srv/app', name: 'a' }, ctx);
   assert.equal(res.isError, true);
   assert.match(res.content[0].text, /sessions\.create/);
@@ -152,7 +166,9 @@ test('sessions_list defaults to the live claude sessions under the caller, with 
   await tools.handle('sessions_open', { cwd: '/srv/app', name: 'D' }, ctx);
   ctx.links.add({ tabId: 'sleepy', parent: ctx.links.byTab('me'), name: 'F' });
   const res = body(await tools.handle('sessions_list', {}, ctx));
-  assert.deepEqual(res.sessions, [{ tabId: 'tab9', title: 'D', state: 'yours', reason: { code: 'prompt', text: 'pergunta na aba' }, since: '2026-12-09T10:00:00.000Z', asked: 'faz' }]);
+  assert.deepEqual(res.sessions, [
+    { tabId: 'tab9', title: 'D', state: 'yours', reason: { code: 'prompt', text: 'pergunta na aba' }, since: '2026-12-09T10:00:00.000Z', asked: 'faz' },
+  ]);
   assert.equal(res.hibernated, 1);
   assert.deepEqual(Object.keys(res).sort(), ['hibernated', 'note', 'sessions']);
 });
@@ -164,9 +180,17 @@ test('sessions_list carries the reason, last prompt and reply, PRs with their ow
     { id: 'w', kind: 'claude', title: '▲ [S] TASK#7 w', status: 'idle', sessionId: 'sw', branch: 'feature/TASK#7' },
     { id: 'r', kind: 'claude', title: 'r', status: 'tool', sessionId: 'sr', branch: 'main' },
   ];
-  const ctx = makeCtx({ sessions, replyOf: (x) => (x.id === 'w' ? { text: `Abri o PR.\n\n${'x'.repeat(400)}`, at: Date.parse('2026-12-09T11:00:00Z') } : null) });
+  const ctx = makeCtx({
+    sessions,
+    replyOf: (x) => (x.id === 'w' ? { text: `Abri o PR.\n\n${'x'.repeat(400)}`, at: Date.parse('2026-12-09T11:00:00Z') } : null),
+  });
   const facts = {
-    sw: { lastPrompt: 'faz o export', prs: [pr(1, 'OPEN', { head: 'feature/TASK#7' }), pr(2, 'MERGED'), pr(3, 'OPEN', { own: true })], task: { number: 'TASK#7', state: 'STARTED' }, lastEventAt: 1 },
+    sw: {
+      lastPrompt: 'faz o export',
+      prs: [pr(1, 'OPEN', { head: 'feature/TASK#7' }), pr(2, 'MERGED'), pr(3, 'OPEN', { own: true })],
+      task: { number: 'TASK#7', state: 'STARTED' },
+      lastEventAt: 1,
+    },
     sr: { lastPrompt: 'roda a suíte', busy: true, prs: [], promptAt: Date.parse('2026-12-09T11:30:00Z'), lastEventAt: Date.now() },
   };
   ctx.withFacts = (list) => list.map((x) => (facts[x.sessionId] ? { ...x, facts: facts[x.sessionId] } : x));
@@ -177,7 +201,10 @@ test('sessions_list carries the reason, last prompt and reply, PRs with their ow
   const list = body(await tools.handle('sessions_list', {}, ctx)).sessions;
   const [ws, rs] = list;
   assert.deepEqual(Object.keys(ws), ['tabId', 'title', 'state', 'reason', 'since', 'asked', 'replied', 'prs', 'task', 'asksManager', 'branch']);
-  assert.deepEqual([ws.title, ws.state, ws.reason, ws.since, ws.asked], ['TASK#7 w', 'yours', { code: 'pr', text: 'revisar/mergear PR #3' }, '2026-12-09T11:00:00.000Z', 'faz o export']);
+  assert.deepEqual(
+    [ws.title, ws.state, ws.reason, ws.since, ws.asked],
+    ['TASK#7 w', 'yours', { code: 'pr', text: 'revisar/mergear PR #3' }, '2026-12-09T11:00:00.000Z', 'faz o export'],
+  );
   assert.equal(ws.replied.length, 301, 'the reply is clipped');
   assert.match(ws.replied, /^Abri o PR\. x+…$/);
   assert.deepEqual(ws.prs, [
@@ -186,7 +213,11 @@ test('sessions_list carries the reason, last prompt and reply, PRs with their ow
     { url: 'https://github.com/o/r/pull/3', state: 'OPEN', ci: 'ok', own: true },
   ]);
   assert.deepEqual([ws.task, ws.asksManager, ws.branch], [{ number: 'TASK#7', state: 'STARTED' }, 'A ou B?', 'feature/TASK#7']);
-  assert.deepEqual(rs, { tabId: 'r', title: 'r', state: 'running', since: '2026-12-09T11:30:00.000Z', asked: 'roda a suíte' }, 'no trunk branch, no reason while it runs');
+  assert.deepEqual(
+    rs,
+    { tabId: 'r', title: 'r', state: 'running', since: '2026-12-09T11:30:00.000Z', asked: 'roda a suíte' },
+    'no trunk branch, no reason while it runs',
+  );
   for (const k of ['card', 'cardState', 'cardAuto', 'cardShows', 'answers', 'events', 'status', 'lastMessage']) assert.equal(k in ws, false, k);
 });
 
@@ -201,15 +232,38 @@ test('sessions_list with all: true returns every open tab with the full summary 
   ctx.withFacts = (list) => list.map((x) => (x.id === 'tab9' ? { ...x, facts: { prs: [], lastEventAt: Date.parse('2026-12-09T10:00:00Z') } } : x));
   await tools.handle('sessions_open', { cwd: '/srv/app', name: 'D' }, ctx);
   const all = body(await tools.handle('sessions_list', { all: true }, ctx)).sessions;
-  assert.deepEqual(all.map((s) => s.tabId), ['me', 'tab9']);
+  assert.deepEqual(
+    all.map((s) => s.tabId),
+    ['me', 'tab9'],
+  );
   assert.deepEqual(all[1], {
-    tabId: 'tab9', kind: 'claude', title: 'D', cwd: '/s', branch: null, status: 'waitingAnswer', statusLabel: null,
-    needsYou: true, hibernated: false, backgroundAgents: 0, backgroundCommands: false, color: 'red', parentTabId: 'me', manager: false, lastPrompt: 'faz', lastMessage: 'pergunta?',
-    state: 'yours', reason: { code: 'prompt', text: 'pergunta na aba' }, since: '2026-12-09T10:00:00.000Z', asked: 'faz',
+    tabId: 'tab9',
+    kind: 'claude',
+    title: 'D',
+    cwd: '/s',
+    branch: null,
+    status: 'waitingAnswer',
+    statusLabel: null,
+    needsYou: true,
+    hibernated: false,
+    backgroundAgents: 0,
+    backgroundCommands: false,
+    color: 'red',
+    parentTabId: 'me',
+    manager: false,
+    lastPrompt: 'faz',
+    lastMessage: 'pergunta?',
+    state: 'yours',
+    reason: { code: 'prompt', text: 'pergunta na aba' },
+    since: '2026-12-09T10:00:00.000Z',
+    asked: 'faz',
   });
   assert.equal(all[0].manager, true);
   const mine = body(await tools.handle('sessions_list', { all: true, mine: true }, ctx)).sessions;
-  assert.deepEqual(mine.map((s) => s.tabId), ['tab9']);
+  assert.deepEqual(
+    mine.map((s) => s.tabId),
+    ['tab9'],
+  );
 });
 
 test('sessions_send manda pro terminal e recusa quando não dá', async () => {
@@ -224,16 +278,32 @@ test('sessions_send manda pro terminal e recusa quando não dá', async () => {
   const res = await tools.handle('sessions_send', { tabId: 'ok', text: ' vai ' }, ctx);
   assert.deepEqual(ctx.calls.at(-1), { method: 'terminal.sendText', params: { tabId: 'ok', text: 'vai', submit: true } });
   assert.equal(body(res).delivered, null, 'no sent log: delivery unknown');
-  for (const args of [{ tabId: 'me', text: 'x' }, { tabId: 'nada', text: 'x' }, { tabId: 'sh', text: 'x' }, { tabId: 'zz', text: 'x' }, { tabId: 'ask', text: 'x' }, { tabId: 'ok', text: ' ' }]) {
+  for (const args of [
+    { tabId: 'me', text: 'x' },
+    { tabId: 'nada', text: 'x' },
+    { tabId: 'sh', text: 'x' },
+    { tabId: 'zz', text: 'x' },
+    { tabId: 'ask', text: 'x' },
+    { tabId: 'ok', text: ' ' },
+  ]) {
     ctx.calls.length = 0;
     const r = await tools.handle('sessions_send', args, ctx);
     assert.equal(r.isError, true, JSON.stringify(args));
-    assert.equal(ctx.calls.some((c) => c.method === 'terminal.sendText'), false);
+    assert.equal(
+      ctx.calls.some((c) => c.method === 'terminal.sendText'),
+      false,
+    );
   }
 });
 
 test('sessions_rename mantém a cor de uma sessão ligada', async () => {
-  const ctx = makeCtx({ sessions: [{ id: 'me', title: 'a' }, { id: 'tab9', title: '● x' }, { id: 'loose', title: 'y' }] });
+  const ctx = makeCtx({
+    sessions: [
+      { id: 'me', title: 'a' },
+      { id: 'tab9', title: '● x' },
+      { id: 'loose', title: 'y' },
+    ],
+  });
   await tools.handle('sessions_open', { cwd: '/srv/app', name: 'x' }, ctx);
   let res = await tools.handle('sessions_rename', { tabId: 'tab9', name: 'novo nome' }, ctx);
   assert.equal(body(res).title, '● [S] novo nome');
@@ -263,21 +333,42 @@ test('sessions_close fecha só uma sessão da sua árvore que terminou o turno',
   ctx.links.add({ tabId: 'alheia', parent: ctx.links.byTab('outro'), name: 'alheia' });
   const closed = () => ctx.calls.filter((c) => c.method === 'session.close').map((c) => c.params.tabId);
   for (const t of ['pronta', 'dorme']) assert.deepEqual(body(await tools.handle('sessions_close', { tabId: t }, ctx)), { closed: true });
-  for (const [t, re] of [['ocupada', /Rodando/], ['prompt', /Permissão/], ['alheia', /árvore/], ['me', /própria/], [undefined, /obrigatório/]]) {
+  for (const [t, re] of [
+    ['ocupada', /Rodando/],
+    ['prompt', /Permissão/],
+    ['alheia', /árvore/],
+    ['me', /própria/],
+    [undefined, /obrigatório/],
+  ]) {
     const r = await tools.handle('sessions_close', { tabId: t }, ctx);
     assert.equal(r.isError, true, t);
     assert.match(r.content[0].text, re);
   }
   assert.deepEqual(closed(), ['pronta', 'dorme']);
-  assert.deepEqual(ctx.report.lines().map((l) => [l.tabId, l.by, l.outcome]).sort(), [['dorme', 'gerente gerente', 'closed'], ['pronta', 'gerente gerente', 'closed']]);
-  assert.deepEqual(ctx.calls.filter((c) => c.method === 'window.notify').map((c) => c.params), [
-    { title: 'Sessão fechada pelo gerente', body: 'p: encerrada pelo gerente' },
-    { title: 'Sessão fechada pelo gerente', body: 'd: encerrada pelo gerente' },
-  ]);
+  assert.deepEqual(
+    ctx.report
+      .lines()
+      .map((l) => [l.tabId, l.by, l.outcome])
+      .sort(),
+    [
+      ['dorme', 'gerente gerente', 'closed'],
+      ['pronta', 'gerente gerente', 'closed'],
+    ],
+  );
+  assert.deepEqual(
+    ctx.calls.filter((c) => c.method === 'window.notify').map((c) => c.params),
+    [
+      { title: 'Sessão fechada pelo gerente', body: 'p: encerrada pelo gerente' },
+      { title: 'Sessão fechada pelo gerente', body: 'd: encerrada pelo gerente' },
+    ],
+  );
 });
 
 test('a failed sessions_close leaves no report line', async () => {
-  const sessions = [{ id: 'me', kind: 'claude', title: 'g' }, { id: 'w', kind: 'claude', title: 'w', status: 'idle' }];
+  const sessions = [
+    { id: 'me', kind: 'claude', title: 'g' },
+    { id: 'w', kind: 'claude', title: 'w', status: 'idle' },
+  ];
   const ctx = makeCtx({ sessions });
   const me = ctx.links.add({ tabId: 'me', name: 'g', manager: true });
   ctx.links.add({ tabId: 'w', parent: me, name: 'w' });
@@ -346,13 +437,26 @@ test('sessions_send and sessions_close take tabIds: one result per tab, a failur
   const me = ctx.links.add({ tabId: 'me', name: 'g', manager: true });
   for (const t of ['a', 'b']) ctx.links.add({ tabId: t, parent: me, name: t });
   const sent = body(await tools.handle('sessions_send', { tabIds: ['a', 'sh', 'b', 'a'], text: 'rebase on main' }, ctx));
-  assert.deepEqual(sent.results.map((r) => [r.tabId, Boolean(r.error)]), [['a', false], ['sh', true], ['b', false]]);
-  assert.deepEqual(ctx.calls.filter((c) => c.method === 'terminal.sendText').map((c) => c.params.tabId), ['a', 'b']);
+  assert.deepEqual(
+    sent.results.map((r) => [r.tabId, Boolean(r.error)]),
+    [
+      ['a', false],
+      ['sh', true],
+      ['b', false],
+    ],
+  );
+  assert.deepEqual(
+    ctx.calls.filter((c) => c.method === 'terminal.sendText').map((c) => c.params.tabId),
+    ['a', 'b'],
+  );
   const closed = body(await tools.handle('sessions_close', { tabIds: ['a', 'b'] }, ctx));
-  assert.deepEqual(closed.results, [{ tabId: 'a', closed: true }, { tabId: 'b', closed: true }]);
-  for (const args of [{ tabIds: [], text: 'x' }, { tabIds: ['a'], tabId: 'a', text: 'x' }, { text: 'x' }]) assert.equal((await tools.handle('sessions_send', args, ctx)).isError, true);
+  assert.deepEqual(closed.results, [
+    { tabId: 'a', closed: true },
+    { tabId: 'b', closed: true },
+  ]);
+  for (const args of [{ tabIds: [], text: 'x' }, { tabIds: ['a'], tabId: 'a', text: 'x' }, { text: 'x' }])
+    assert.equal((await tools.handle('sessions_send', args, ctx)).isError, true);
 });
-
 
 /** A manager "g" with the session "w" (the caller) under it; [manager] overrides the manager's tab. */
 function asking(manager = {}, over = {}) {
@@ -380,11 +484,17 @@ test('sessions_ask_manager types a framed question into the manager tab and says
   const { ctx, w, typed } = asking();
   const res = body(await tools.handle('sessions_ask_manager', { question: ' A or B? ', context: 'B breaks the API' }, ctx));
   assert.deepEqual(res, { manager: 'tarefas', delivered: true });
-  assert.deepEqual(typed(), [{ tabId: 'g', submit: true, text: '[sessions] TASK#7 export (tabId w) asks: A or B?\ncontext: B breaks the API\nAnswer with sessions_send to tabId w.' }]);
+  assert.deepEqual(typed(), [
+    { tabId: 'g', submit: true, text: '[sessions] TASK#7 export (tabId w) asks: A or B?\ncontext: B breaks the API\nAnswer with sessions_send to tabId w.' },
+  ]);
   assert.deepEqual(ctx.links.nodes[w].asking.text, 'A or B?');
   assert.ok(ctx.saves() > 0);
   const busy = asking({ status: 'tool' });
-  assert.deepEqual(body(await tools.handle('sessions_ask_manager', { question: 'x' }, busy.ctx)), { manager: 'tarefas', delivered: true, intoRunningTurn: true });
+  assert.deepEqual(body(await tools.handle('sessions_ask_manager', { question: 'x' }, busy.ctx)), {
+    manager: 'tarefas',
+    delivered: true,
+    intoRunningTurn: true,
+  });
   assert.equal(busy.typed()[0].text, '[sessions] TASK#7 export (tabId w) asks: x\nAnswer with sessions_send to tabId w.');
 });
 
@@ -395,7 +505,12 @@ test('sessions_ask_manager is refused without a manager, with the manager closed
   assert.match(text(await tools.handle('sessions_ask_manager', { question: 'x' }, loose.ctx)), /no manager/);
   const top = asking({}, { tabId: 'g' });
   assert.match(text(await tools.handle('sessions_ask_manager', { question: 'x' }, top.ctx)), /no manager/, 'a manager has no manager');
-  for (const [manager, re] of [[{ exited: true }, /tab is closed/], [{ status: 'waitingPermission' }, /waiting on the user/], [{ needsYou: true, status: 'idle' }, /waiting on the user/], [{ kind: 'shell' }, /tab is closed/]]) {
+  for (const [manager, re] of [
+    [{ exited: true }, /tab is closed/],
+    [{ status: 'waitingPermission' }, /waiting on the user/],
+    [{ needsYou: true, status: 'idle' }, /waiting on the user/],
+    [{ kind: 'shell' }, /tab is closed/],
+  ]) {
     const { ctx, w, typed } = asking(manager);
     assert.match(text(await tools.handle('sessions_ask_manager', { question: 'x' }, ctx)), re, JSON.stringify(manager));
     assert.deepEqual(typed(), []);

@@ -22,7 +22,17 @@ function linksIn(entries, text) {
     out.delete(link.url);
     out.set(link.url, link);
   };
-  for (const j of entries) if (j.type === 'pr-link' && j.prUrl) add(linkOf(j.prUrl, String(j.prRepository || '').split('/').pop(), j.prNumber));
+  for (const j of entries)
+    if (j.type === 'pr-link' && j.prUrl)
+      add(
+        linkOf(
+          j.prUrl,
+          String(j.prRepository || '')
+            .split('/')
+            .pop(),
+          j.prNumber,
+        ),
+      );
   for (const m of String(text || '').matchAll(GITHUB)) add(linkOf(m[0].replace(/[.,;:]+$/, ''), m[1], m[2]));
   return [...out.values()].reverse().slice(0, LINKS);
 }
@@ -145,7 +155,7 @@ function replies(home) {
 function cwdOf(home, sessionId) {
   const file = sessionId && transcriptOf(path.join(home, '.claude', 'projects'), sessionId, null, new Map());
   if (!file) return null;
-  let head = '';
+  let head;
   try {
     const fd = fs.openSync(file, 'r');
     const buf = Buffer.alloc(64 * 1024);

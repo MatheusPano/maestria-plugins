@@ -42,7 +42,8 @@ const CONTEXT_CHARS = 200;
 const clip = (text, n) => (text.length > n ? `${text.slice(0, n - 1).trimEnd()}…` : text);
 
 /** "1.2M tokens/h · contexto 80k"; an idle tab shows only its context. */
-const tokensOf = (u) => (!u ? '' : [u.perHour ? `${compact(u.perHour)} tokens/h` : '', u.context ? `contexto ${compact(u.context)}` : ''].filter(Boolean).join(' · '));
+const tokensOf = (u) =>
+  !u ? '' : [u.perHour ? `${compact(u.perHour)} tokens/h` : '', u.context ? `contexto ${compact(u.context)}` : ''].filter(Boolean).join(' · ');
 
 const UI = () => ({ clears: {}, writing: {}, expanded: null, staleMs: 0, showStale: false });
 
@@ -214,8 +215,18 @@ function board(links, key, sessions, ui = {}, now = Date.now()) {
   const name = bare(manager.name);
   const editor = editorOf(u.expanded, key, all, Boolean(me), name, u);
   const folder = me && me.cwd ? me.cwd.replace(/^\/home\/[^/]+/, '~') : '';
-  const tree = whole ? 0 : links.subtree(key).slice(1).reduce((n, k) => n + ((live.get(links.nodes[k].tabId) || {}).usage || { perHour: 0 }).perHour, 0);
-  const burn = [me && me.usage ? `gerente ${compact(me.usage.perHour)} tokens/h, contexto ${compact(me.usage.context)}` : '', tree ? `sessões ${compact(tree)} tokens/h` : ''].filter(Boolean).join(' · ');
+  const tree = whole
+    ? 0
+    : links
+        .subtree(key)
+        .slice(1)
+        .reduce((n, k) => n + ((live.get(links.nodes[k].tabId) || {}).usage || { perHour: 0 }).perHour, 0);
+  const burn = [
+    me && me.usage ? `gerente ${compact(me.usage.perHour)} tokens/h, contexto ${compact(me.usage.context)}` : '',
+    tree ? `sessões ${compact(tree)} tokens/h` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return {
     name,
     usage: burn,
@@ -241,7 +252,11 @@ function board(links, key, sessions, ui = {}, now = Date.now()) {
         calm: calm ? String(calm) : '',
         cards: list,
         isEmpty: list.length === 0 && stale.length === 0,
-        stale: !stale.length ? '' : u.showStale ? 'esconder as paradas' : `${stale.length} ${stale.length === 1 ? 'parada' : 'paradas'} há mais de ${hours(u.staleMs)}`,
+        stale: !stale.length
+          ? ''
+          : u.showStale
+            ? 'esconder as paradas'
+            : `${stale.length} ${stale.length === 1 ? 'parada' : 'paradas'} há mais de ${hours(u.staleMs)}`,
         staleAct: 'stale',
         staleCards: u.showStale ? stale : [],
       };
@@ -249,9 +264,22 @@ function board(links, key, sessions, ui = {}, now = Date.now()) {
   };
 }
 
-const hours = (ms) => (ms % (24 * 3600 * 1000) === 0 ? `${ms / (24 * 3600 * 1000)} ${ms === 24 * 3600 * 1000 ? 'dia' : 'dias'}` : `${Math.round(ms / 3600000)} h`);
+const hours = (ms) =>
+  ms % (24 * 3600 * 1000) === 0 ? `${ms / (24 * 3600 * 1000)} ${ms === 24 * 3600 * 1000 ? 'dia' : 'dias'}` : `${Math.round(ms / 3600000)} h`;
 
-const NO_EDITOR = { show: false, title: '', input: '', hint: '', clear: 0, submit: '', paste: '', canPaste: false, images: '', hasImages: false, close: 'collapse' };
+const NO_EDITOR = {
+  show: false,
+  title: '',
+  input: '',
+  hint: '',
+  clear: 0,
+  submit: '',
+  paste: '',
+  canPaste: false,
+  images: '',
+  hasImages: false,
+  close: 'collapse',
+};
 
 /** The big editor for [expanded] ("answer:<key>" or "tell:<board key>"): the same field id, so the typed text stays. */
 function editorOf(expanded, key, cards, managerLive, managerName, u) {
@@ -262,11 +290,31 @@ function editorOf(expanded, key, cards, managerLive, managerName, u) {
   if (mode === 'tell') {
     if (target !== key || !managerLive) return NO_EDITOR;
     const input = `tell-${key}`;
-    return { ...NO_EDITOR, show: true, title: `mensagem para o gerente ${managerName}`.trim(), input, hint: 'mensagem para o gerente', clear: u.clears[input] || 0, submit: `tell:${key}` };
+    return {
+      ...NO_EDITOR,
+      show: true,
+      title: `mensagem para o gerente ${managerName}`.trim(),
+      input,
+      hint: 'mensagem para o gerente',
+      clear: u.clears[input] || 0,
+      submit: `tell:${key}`,
+    };
   }
   const c = cards.find((x) => x.key === target);
   if (mode !== 'answer' || !c || !c.canWrite) return NO_EDITOR;
-  return { ...NO_EDITOR, show: true, input: c.input, clear: c.clear, title: `${c.asks ? 'resposta' : 'mensagem'} para ${c.title}`, hint: c.boxHint, submit: c.boxAct, paste: c.acts.paste, canPaste: c.canPaste, images: c.images, hasImages: c.hasImages };
+  return {
+    ...NO_EDITOR,
+    show: true,
+    input: c.input,
+    clear: c.clear,
+    title: `${c.asks ? 'resposta' : 'mensagem'} para ${c.title}`,
+    hint: c.boxHint,
+    submit: c.boxAct,
+    paste: c.acts.paste,
+    canPaste: c.canPaste,
+    images: c.images,
+    hasImages: c.hasImages,
+  };
 }
 
 /** The open card (modal): the whole last prompt and reply, and where the session lives. */
@@ -285,7 +333,9 @@ function detail(links, key, sessions, ui = {}, now = Date.now()) {
     ['Pasta', session.cwd || ''],
     ['Atividade', act.prompts ? `${act.prompts} pedidos · ${act.tools || 0} ferramentas` : ''],
     ['Tokens', c.tokens],
-  ].filter(([, v]) => v).map(([k, v]) => ({ k, v }));
+  ]
+    .filter(([, v]) => v)
+    .map(([k, v]) => ({ k, v }));
   const touched = (act.touched || []).slice(-8).map((file) => file.split('/').slice(-2).join('/'));
   const reply = c.state === 'yours' ? plain(replyOf(session)).trim() : c.said;
   return {
@@ -309,10 +359,22 @@ function managers(links, sessions, current, staleMs = 0, now = Date.now()) {
   const reds = (list) => list.filter((s) => s && s.kind === 'claude' && redOf(stateOf(s, now), staleMs, now)).length;
   const label = (n) => (n ? String(n) : '');
   const all = { name: 'todas', color: FREE, act: `switch:${ALL}`, active: current === ALL, waiting: label(reds(sessions.filter(isOpen))) };
-  return [all, ...managerKeys(links).map((k) => {
-    const under = links.subtree(k).slice(1).map((c) => live.get(links.nodes[c].tabId));
-    return { name: bare(links.nodes[k].name), color: hex(colorOf(links.nodes[k].color).hex), act: `switch:${k}`, active: k === current, waiting: label(reds(under)) };
-  })];
+  return [
+    all,
+    ...managerKeys(links).map((k) => {
+      const under = links
+        .subtree(k)
+        .slice(1)
+        .map((c) => live.get(links.nodes[c].tabId));
+      return {
+        name: bare(links.nodes[k].name),
+        color: hex(colorOf(links.nodes[k].color).hex),
+        act: `switch:${k}`,
+        active: k === current,
+        waiting: label(reds(under)),
+      };
+    }),
+  ];
 }
 
 function panel(links, key, sessions, library, ui, now) {

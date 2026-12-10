@@ -26,18 +26,24 @@ test('without a model the prompt goes in openClaude as before', async () => {
 test('with a model, /model is typed once the tab is ready, then the prompt', async () => {
   const { calls, request } = fake(['starting', 'starting', 'ready']);
   const r = await openClaude(request, { cwd: '/x', prompt: 'hi' }, 'sonnet', { sleep: async () => {} });
-  assert.deepEqual(calls.filter(([m]) => m !== 'sessions.list'), [
-    ['session.openClaude', { cwd: '/x' }],
-    ['terminal.sendText', { tabId: 't1', text: '/model sonnet', submit: true }],
-    ['terminal.sendText', { tabId: 't1', text: 'hi', submit: true }],
-  ]);
+  assert.deepEqual(
+    calls.filter(([m]) => m !== 'sessions.list'),
+    [
+      ['session.openClaude', { cwd: '/x' }],
+      ['terminal.sendText', { tabId: 't1', text: '/model sonnet', submit: true }],
+      ['terminal.sendText', { tabId: 't1', text: 'hi', submit: true }],
+    ],
+  );
   assert.deepEqual(r, { tabId: 't1', model: 'sonnet' });
 });
 
 test('a tab that never gets ready still receives the prompt, and the result says no model was set', async () => {
   const { calls, request } = fake(['starting']);
   const r = await openClaude(request, { cwd: '/x', prompt: 'hi' }, 'opus', { sleep: async () => {}, readyMs: 1000 });
-  assert.deepEqual(calls.filter(([m]) => m === 'terminal.sendText'), [['terminal.sendText', { tabId: 't1', text: 'hi', submit: true }]]);
+  assert.deepEqual(
+    calls.filter(([m]) => m === 'terminal.sendText'),
+    [['terminal.sendText', { tabId: 't1', text: 'hi', submit: true }]],
+  );
   assert.equal(r.model, null);
 });
 

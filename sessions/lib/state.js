@@ -14,17 +14,26 @@ const STALE_READY = 10 * 60 * 1000;
 /** Background work the session has not heard from (no hook) this long, with its turn over, is stuck: Sua vez. */
 const SILENT_BEHIND = 60 * 60 * 1000;
 
-const plain = (text) => String(text || '').replace(/^#{1,6} +/gm, '').replace(/\*\*|__|`/g, '');
+const plain = (text) =>
+  String(text || '')
+    .replace(/^#{1,6} +/gm, '')
+    .replace(/\*\*|__|`/g, '');
 
 /** A prompt without the wrappers the client puts around pasted text: only the words remain. */
-const unwrap = (text) => String(text || '').replace(/<\\?\/?pasted_content\b[^>]*>/g, ' ').trim();
+const unwrap = (text) =>
+  String(text || '')
+    .replace(/<\\?\/?pasted_content\b[^>]*>/g, ' ')
+    .trim();
 
 const QUESTION = /(?<=\S)\?(?=[\s"'”»)\]*_:…]|$)/;
 const ITEM = /^\s*(?:[-*•]|\d+[.)]|[a-zA-Z][.)])\s/;
 
 /** The last sentence of a reply, skipping the list of options that usually follows the question. */
 function lastAsk(text) {
-  const rows = plain(text).split('\n').map((r) => r.trim()).filter(Boolean);
+  const rows = plain(text)
+    .split('\n')
+    .map((r) => r.trim())
+    .filter(Boolean);
   let i = rows.length - 1;
   while (i > 0 && ITEM.test(rows[i])) i--;
   const row = rows[i] || '';
@@ -34,13 +43,18 @@ function lastAsk(text) {
 
 const asksQuestion = (text) => Boolean(text) && QUESTION.test(lastAsk(text));
 /** A blocker the reply names: it needs access, a key or something only you can give before it goes on. */
-const BLOCKED = /(?<!\bn[ãa]o )\b(?:preciso (?:d[aoe]s? |que voc[êe])|falta(?:m)? (?:acesso|permiss[ãa]o|a senha|o token|a chave)|(?:estou|estamos|fiquei|ficamos) (?:sem acesso|bloquead[oa]s?)|(?:est[áa]|est[ãa]o|continua|ficou) trancad[oa]s?|aguardo (?:voc[êe]|seu|sua)|depende de voc[êe])/i;
+const BLOCKED =
+  /(?<!\bn[ãa]o )\b(?:preciso (?:d[aoe]s? |que voc[êe])|falta(?:m)? (?:acesso|permiss[ãa]o|a senha|o token|a chave)|(?:estou|estamos|fiquei|ficamos) (?:sem acesso|bloquead[oa]s?)|(?:est[áa]|est[ãa]o|continua|ficou) trancad[oa]s?|aguardo (?:voc[êe]|seu|sua)|depende de voc[êe])/i;
 /** The sentence of the reply that needs you (a question or a blocker), or ''. */
 function needsYouOf(text) {
   if (!text) return '';
   const ask = lastAsk(text);
   if (QUESTION.test(ask)) return ask;
-  const rows = plain(text).split('\n').map((r) => r.trim()).filter(Boolean).slice(-3);
+  const rows = plain(text)
+    .split('\n')
+    .map((r) => r.trim())
+    .filter(Boolean)
+    .slice(-3);
   for (const row of rows.reverse()) {
     const hit = row.split(/(?<=[.!?])\s+/).find((x) => BLOCKED.test(x));
     if (hit) return hit;
@@ -123,7 +137,8 @@ function stateOf(s, now = Date.now()) {
   if (!s || (s.status === 'ended' && !s.hibernated) || (s.exited && !s.hibernated)) return { state: 'ended', reason: null, since: 0 };
   const f = s.facts || null;
   const last = (f && f.lastEventAt) || 0;
-  if (s.needsYou || PROMPT.has(s.status)) return yours('prompt', WAITS[s.status] || `esperando você na aba${s.statusLabel ? ` (${s.statusLabel})` : ''}`, last || now);
+  if (s.needsYou || PROMPT.has(s.status))
+    return yours('prompt', WAITS[s.status] || `esperando você na aba${s.statusLabel ? ` (${s.statusLabel})` : ''}`, last || now);
   // A silent agent is stuck (red); a silent command alone may be a server or a watcher (Sua vez, not red).
   const silent = !PROMPT.has(s.status) && silentBehind(s, now);
   if (silent) return yours('silent', `${behindParts(s)} em segundo plano sem sinal há ${ageText(silent)}`, last, { red: agentsOf(s) > 0 });
@@ -138,7 +153,8 @@ function stateOf(s, now = Date.now()) {
     const pr = open[open.length - 1];
     return yours('pr', `revisar/mergear PR ${prNumber(pr.url)}`.trim(), since, { pr: { url: pr.url, ci: pr.ci || 'none' } });
   }
-  if (concluded(f, s.branch)) return yours('done', f.task && f.task.state === 'FINISHED' ? `concluiu: ${f.task.number} finalizada` : 'concluiu: PRs mergeados', since);
+  if (concluded(f, s.branch))
+    return yours('done', f.task && f.task.state === 'FINISHED' ? `concluiu: ${f.task.number} finalizada` : 'concluiu: PRs mergeados', since);
   const need = reply ? needsYouOf(reply.text) : '';
   if (need) return yours('question', `precisa de você: “${need.replace(/\s+/g, ' ').trim()}”`, since);
   const used = Boolean(reply || (f && f.promptAt) || (s.activity && s.activity.lastPrompt));

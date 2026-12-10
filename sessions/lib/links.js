@@ -27,7 +27,10 @@ const SEEN_MS = 3600 * 1000;
 const FORMER_TABS = 5;
 
 const colorOf = (id) => BY_ID.get(id) || COLORS[0];
-const bare = (name) => String(name || '').replace(PREFIX, '').trim();
+const bare = (name) =>
+  String(name || '')
+    .replace(PREFIX, '')
+    .trim();
 const tinted = (name, colorId, manager = false) => `${colorOf(colorId).mark} [${manager ? 'G' : 'S'}] ${bare(name)}`;
 
 /** links.json version 2 (sessions 2.0.0): nodes no longer keep the manager's card, the notice queue or its relay state. */
@@ -118,7 +121,11 @@ class Links {
   reconcile(sessions) {
     const byTab = new Map(sessions.map((s) => [s.id, s]));
     const bySession = new Map(sessions.filter((s) => s.sessionId).map((s) => [s.sessionId, s]));
-    const owned = new Set(Object.values(this.nodes).map((n) => n.sessionId).filter(Boolean));
+    const owned = new Set(
+      Object.values(this.nodes)
+        .map((n) => n.sessionId)
+        .filter(Boolean),
+    );
     let changed = false;
     for (const [key, n] of Object.entries(this.nodes)) {
       let s = byTab.get(n.tabId);
