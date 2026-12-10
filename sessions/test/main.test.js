@@ -546,7 +546,7 @@ test('a conversation that concluded by fact closes its tab by itself, writes the
     await new Promise((r) => setTimeout(r, 600));
     await changed();
     const after = calls.slice(mark);
-    assert.deepEqual(after.filter(([m]) => m === 'session.close').map(([, p]) => p.tabId), ['c1', 'c2'], 'open PR, focused tab, running turn and a merged PR it only cited stay');
+    assert.deepEqual(after.filter(([m]) => m === 'session.close').map(([, p]) => p.tabId).sort(), ['c1', 'c2'], 'open PR, focused tab, running turn and a merged PR it only cited stay');
     assert.deepEqual(after.filter(([m]) => m === 'window.notify').map(([, p]) => p.title), ['2 sessões concluídas, abas fechadas']);
     assert.deepEqual(reportLines(dataDir).filter((h) => h.by === 'sozinha: concluiu').map((h) => [h.tabId, h.outcome]).sort(), [['c1', 'done'], ['c2', 'done']]);
     for (const t of tabs.slice(0, 2)) sessions.splice(sessions.indexOf(t), 1);

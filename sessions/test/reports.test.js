@@ -551,3 +551,39 @@ test('a PR headed on the branch the conversation had when gh answered stays its 
   assert.equal(r.drafts.a.branch, 'main');
   assert.equal(r.drafts.a.prs[0].own, true);
 });
+
+test('the reports lane of a manager with nothing today says how many lines other managers have', () => {
+  const { view } = require('../lib/report-view');
+  const now = Date.parse('2026-12-10T12:00:00');
+  const store = { readDay: () => [{ id: 'a', root: 'n17', end: now - 1000, outcome: 'done', by: 'sozinha', goal: '', prs: [] }] };
+  const mine = view(store, { current: 'n79', now });
+  assert.equal(mine.count, '0');
+  assert.equal(mine.empty, 'Nenhuma conversa deste gerente terminou hoje ainda. 1 de outros gerentes: veja em “todas”.');
+  assert.equal(view(store, { current: 'n17', now }).count, '1');
+});
+
+test('after a reboot the resumed draft keeps what you asked; a prompt you did not type does not replace it', () => {
+  const dir = tmp();
+  const now = clock(at(10, 9));
+  const store = new ReportStore(dir);
+  store.add(reports.lineOf({ sessionId: 's1', name: 'curso 3966', goal: 'faz o questionário', lastPrompt: 'fez o questionario do curso?' }, { end: at(10, 8), outcome: 'reboot', rebootAt: at(10, 8) }));
+  const r = reporter(dir, { now });
+  r.hook('UserPromptSubmit', { session_id: 's1', prompt: 'O PC do William reiniciou e esta sessão foi restaurada.' }, null, { byUser: false });
+  const d = r.drafts.s1;
+  assert.deepEqual([d.lastPrompt, d.goal, d.resumedFrom.outcome], ['fez o questionario do curso?', 'faz o questionário', 'reboot']);
+  r.hook('UserPromptSubmit', { session_id: 's1', prompt: 'e o curso 3966 já tem questionário?' }, null, { byUser: true });
+  assert.deepEqual([d.lastPrompt, d.resumedFrom], ['e o curso 3966 já tem questionário?', undefined]);
+});
+
+test('a draft of 2.1.0 born from a reboot with only the resume prompt heals on load', () => {
+  const dir = tmp();
+  const store = new ReportStore(dir);
+  store.add(reports.lineOf({ sessionId: 's2', name: 'x', lastPrompt: 'gera a transcrição' }, { end: at(10, 8), outcome: 'reboot', rebootAt: at(10, 8) }));
+  store.saveLive({ s2: { ...reports.draftOf({ sessionId: 's2' }, at(10, 9)), v: undefined, turns: 1, lastPrompt: 'O PC do William reiniciou…' } });
+  const r = reporter(dir, { now: clock(at(10, 10)) });
+  assert.deepEqual([r.drafts.s2.lastPrompt, r.drafts.s2.resumedFrom.outcome], ['gera a transcrição', 'reboot']);
+  r.hook('UserPromptSubmit', { session_id: 's2', prompt: 'agora corrige o teste X' }, null, { byUser: true });
+  r.save();
+  const again = reporter(dir, { now: clock(at(10, 11)) });
+  assert.equal(again.drafts.s2.lastPrompt, 'agora corrige o teste X', 'the heal runs once: a later restart keeps the prompt you typed');
+});

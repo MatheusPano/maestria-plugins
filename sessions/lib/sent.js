@@ -6,7 +6,7 @@ const SENT_MS = 10 * 60 * 1000;
 const SLASH_MS = 3 * 1000;
 const isSlash = (text) => /^\/[a-z][\w:-]*(\s|$)/i.test(text);
 const norm = (text) => String(text || '').replace(/\s+/g, ' ').trim();
-const unwrap = (text) => String(text || '').replace(/<\/?pasted_content(?: id="[^"]*")?>/g, ' ');
+const { unwrap } = require('./state');
 /** The text as you wrote it: without the pasted image marks or the envelope Claude Code puts around pasted text. */
 const typed = (text) => norm(unwrap(text).replace(/\[Image #\d+\]\s*/g, ''));
 const MACHINE = /^\s*<(?:task-notification|agent-message)\b/;

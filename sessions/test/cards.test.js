@@ -53,12 +53,12 @@ test('Sua vez: red reasons first, longest wait first; calm ones at the end, newe
   ];
   const b = board(l, g, sessions, {}, NOW);
   const yours = b.cols[0];
-  assert.deepEqual(titles(yours.cards), ['old-pr', 'ask', 'new-pr', 'turn', 'q']);
-  assert.deepEqual(yours.cards.map((c) => [c.red, c.badgeTone]), [[true, 'red'], [true, 'red'], [true, 'red'], [false, 'faint'], [false, 'faint']]);
-  assert.deepEqual([yours.count, yours.calm, b.cols[1].count], ['3', '2', '1']);
-  assert.deepEqual(yours.cards.map((c) => c.reason), ['revisar/mergear PR #1', 'permissão na aba', 'revisar/mergear PR #2', 'terminou o turno', 'a resposta termina em pergunta']);
+  assert.deepEqual(titles(yours.cards), ['q', 'old-pr', 'ask', 'new-pr', 'turn']);
+  assert.deepEqual(yours.cards.map((c) => [c.red, c.badgeTone]), [[true, 'red'], [true, 'red'], [true, 'red'], [true, 'red'], [false, 'faint']]);
+  assert.deepEqual([yours.count, yours.calm, b.cols[1].count], ['4', '1', '1']);
+  assert.deepEqual(yours.cards.map((c) => c.reason), ['precisa de você: “Sigo com o B?”', 'revisar/mergear PR #1', 'permissão na aba', 'revisar/mergear PR #2', 'terminou o turno']);
   assert.equal(b.cols[1].cards[0].elapsed, 'há 3 min');
-  assert.equal(managers(l, sessions, g)[1].waiting, '3');
+  assert.equal(managers(l, sessions, g)[1].waiting, '4');
 });
 
 test('layout D: you asked, the reason only in Sua vez, what it answered or does now, branch, commits and PRs with CI', () => {
@@ -81,9 +81,9 @@ test('layout D: you asked, the reason only in Sua vez, what it answered or does 
     [w.key, w.task, w.title, w.asked, w.hasReason, w.reason, w.saidLabel, w.said, w.branch, w.commits, w.prs.map((p) => [p.label, p.ci, p.act])],
     [k, '#95420', 'relatório de vendas', 'roda os testes de novo', true, 'revisar/mergear PR #149', 'respondeu', 'Pronto Ajustei o separador.', 'feature/TASK#95420', '3 commits, 1 sem push', [['#149', 'running', 'fpr:w:0'], ['#150 mergeado', 'ok', 'fpr:w:1']]],
   );
-  assert.deepEqual([w.writeLabel, w.boxAct, w.canWrite, w.acts.go, w.acts.detail], ['responder', `message:${k}`, true, 'focus:w', `detail:${k}`]);
+  assert.deepEqual([w.writing, w.boxAct, w.canWrite, w.acts.go, w.acts.detail], [true, `message:${k}`, true, 'focus:w', `detail:${k}`]);
   const run = c.running[0];
-  assert.deepEqual([run.key, run.badge, run.hasReason, run.saidLabel, run.said, run.branch, run.hasFooter, run.writeLabel], [r, 'Rodando', false, 'agora', 'npm test -- export', '', false, 'mensagem']);
+  assert.deepEqual([run.key, run.badge, run.hasReason, run.saidLabel, run.said, run.branch, run.hasFooter, run.writing], [r, 'Rodando', false, 'agora', 'npm test -- export', '', false, true]);
 });
 
 test('the buttons: continue on a cut conversation, answer a prompt from the tree, nothing to type into a loose tab at a prompt', () => {
@@ -144,13 +144,13 @@ test('the stale group folds Sua vez past the limit; it opens and closes', () => 
   assert.deepEqual([open.stale, titles(open.staleCards)], ['esconder as paradas', ['old']]);
 });
 
-test('the write box toggles per card, and the big editor opens on the same field id', () => {
+test('the write box is always there, with the suggestion as its placeholder, and the big editor opens on the same field id', () => {
   const { l, g, kid } = setup();
   const k = kid('w');
   const sessions = [s('g'), s('w', { reply: { text: 'feito', at: min(2) }, promptSuggestion: 'roda os testes' })];
-  const closed = cols(board(l, g, sessions, {}, NOW)).yours[0];
-  assert.equal(closed.writing, false);
-  const open = cols(board(l, g, sessions, { writing: { [k]: true }, clears: { [k]: 2 } }, NOW)).yours[0];
+  const plain = cols(board(l, g, sessions, {}, NOW)).yours[0];
+  assert.deepEqual([plain.writing, plain.boxHint, plain.hasSuggestion], [true, 'sugestão: roda os testes', true]);
+  const open = cols(board(l, g, sessions, { clears: { [k]: 2 } }, NOW)).yours[0];
   assert.deepEqual([open.writing, open.input, open.clear, open.suggestion, open.acts.expandAnswer], [true, `answer-${k}`, 2, 'roda os testes', `expand:answer:${k}`]);
   const ed = board(l, g, sessions, { expanded: `answer:${k}` }, NOW).editor;
   assert.deepEqual([ed.show, ed.input, ed.submit, ed.paste, ed.canPaste, ed.title], [true, `answer-${k}`, `message:${k}`, `paste:${k}`, true, 'mensagem para w']);

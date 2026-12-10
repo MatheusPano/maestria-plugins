@@ -201,7 +201,7 @@ widget Fold = Pressable(
     children: [
       Glyph(icon: "chevron", size: 12.0, color: data.theme.faint),
       SizedBox(width: 4.0),
-      Expanded(child: Text(text: args.text, maxLines: 2, overflow: "ellipsis", style: { fontSize: 11.0, color: data.theme.faint })),
+      Expanded(child: Text(text: args.text, style: { fontSize: 11.0, color: data.theme.faint })),
     ],
   ),
 );
@@ -215,6 +215,8 @@ widget Box = Padding(
   ),
 );
 
+// gpui stops wrapping at maxLines and paints the rest of the text past the box, so a text of more than one line is
+// not clamped here: lib/cards.js and lib/report-view.js cut it to a length instead (test/layout.test.js).
 // Layout D: manager mark, task and title; state and elapsed; what you asked; why it is your turn; what it answered or
 // is doing; branch, commits and PRs; the buttons. At the 220 px column nothing leaves the box (test/layout.test.js).
 widget Card = Box(
@@ -234,10 +236,14 @@ widget Card = Box(
             Text(text: args.c.elapsed, maxLines: 1, style: { fontSize: 11.0, color: data.theme.faint }),
           ],
         ),
+        switch args.c.resumed {
+          "": SizedBox(),
+          default: Pill(text: args.c.resumed, tone: "faint"),
+        },
       ],
     ),
     switch args.c.hasAsked {
-      true: Field(label: "você pediu", text: args.c.asked, lines: 1),
+      true: Field(label: "você pediu", text: args.c.asked, wrap: false),
       default: SizedBox(),
     },
     switch args.c.hasReason {
@@ -245,12 +251,12 @@ widget Card = Box(
       default: SizedBox(),
     },
     switch args.c.hasSaid {
-      true: Field(label: args.c.saidLabel, text: args.c.said, lines: 2),
+      true: Field(label: args.c.saidLabel, text: args.c.said, wrap: true),
       default: SizedBox(),
     },
     switch args.c.context {
       "": SizedBox(),
-      default: Padding(padding: [0.0, 6.0, 0.0, 0.0], child: Text(text: args.c.context, maxLines: 3, overflow: "ellipsis", style: { fontSize: 11.5, color: data.theme.yellow, height: 1.35 })),
+      default: Padding(padding: [0.0, 6.0, 0.0, 0.0], child: Text(text: args.c.context, style: { fontSize: 11.5, color: data.theme.yellow, height: 1.35 })),
     },
     switch args.c.hasFooter {
       true: Footer(c: args.c),
@@ -291,7 +297,10 @@ widget Field = Padding(
     crossAxisAlignment: "stretch",
     children: [
       Text(text: args.label, maxLines: 1, overflow: "ellipsis", style: { fontSize: 10.5, fontWeight: "w600", color: data.theme.faint }),
-      Text(text: args.text, maxLines: args.lines, overflow: "ellipsis", style: { fontSize: 12.0, color: data.theme.fg, height: 1.35 }),
+      switch args.wrap {
+        false: Text(text: args.text, maxLines: 1, overflow: "ellipsis", style: { fontSize: 12.0, color: data.theme.fg, height: 1.35 }),
+        default: Text(text: args.text, style: { fontSize: 12.0, color: data.theme.fg, height: 1.35 }),
+      },
     ],
   ),
 );
@@ -305,7 +314,7 @@ widget Reason = Padding(
       color: data.theme.hover,
       border: [{ color: switch args.c.reasonTone { "red": data.theme.red, default: data.theme.border }, width: 3.0 }, { style: "none" }, { style: "none" }, { style: "none" }],
     },
-    child: Text(text: args.c.reason, maxLines: 2, overflow: "ellipsis", style: { fontSize: 12.0, fontWeight: "w500", color: data.theme.fg, height: 1.35 }),
+    child: Text(text: args.c.reason, style: { fontSize: 12.0, fontWeight: "w500", color: data.theme.fg, height: 1.35 }),
   ),
 );
 
@@ -355,10 +364,6 @@ widget Buttons = Padding(
         true: Btn(label: "continuar", icon: "play", act: args.c.acts.continue, kind: "pri"),
         default: SizedBox(),
       },
-      switch args.c.canWrite {
-        true: Btn(label: args.c.writeLabel, icon: "send", act: args.c.acts.write, kind: "sec"),
-        default: SizedBox(),
-      },
       switch args.c.hasMenu {
         true: MenuButton(icon: "more", tooltip: "mais", menu: args.c.menu, onMenu: event "act" {}),
         default: SizedBox(),
@@ -368,7 +373,7 @@ widget Buttons = Padding(
 );
 
 widget WriteBox = Padding(
-  padding: [0.0, 10.0, 0.0, 0.0],
+  padding: [0.0, 8.0, 0.0, 0.0],
   child: Column(
     crossAxisAlignment: "stretch",
     children: [
@@ -485,27 +490,22 @@ widget Editor = Padding(
   ),
 );
 
+// The Claude suggestion as a chip under the box: one tap sends it as is; the placeholder already shows it.
 widget Suggestion = Padding(
-  padding: [0.0, 6.0, 0.0, 0.0],
+  padding: [0.0, 4.0, 0.0, 0.0],
   child: Pressable(
-    radius: 6.0,
-    color: data.theme.bg,
+    radius: 10.0,
     hoverColor: data.theme.hover,
+    tooltip: "enviar a sugestão do Claude",
     onTap: event "act" { a: args.c.acts.suggest },
     child: Container(
-      padding: [10.0, 6.0, 10.0, 6.0],
-      decoration: { type: "box", borderRadius: [{ x: 6.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
-      child: Column(
-        crossAxisAlignment: "stretch",
+      padding: [8.0, 2.0, 8.0, 2.0],
+      decoration: { type: "box", borderRadius: [{ x: 10.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
+      child: Row(
         children: [
-          Text(text: "sugestão do Claude", maxLines: 1, overflow: "ellipsis", style: { fontSize: 10.5, color: data.theme.faint }),
-          Row(
-            children: [
-              Glyph(icon: "send", size: 12.0, color: data.theme.accent),
-              SizedBox(width: 8.0),
-              Expanded(child: Text(text: args.c.suggestion, maxLines: 2, overflow: "ellipsis", style: { fontSize: 12.0, color: data.theme.dim })),
-            ],
-          ),
+          Glyph(icon: "send", size: 11.0, color: data.theme.accent),
+          SizedBox(width: 5.0),
+          Expanded(child: Text(text: args.c.suggestion, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.0, color: data.theme.dim })),
         ],
       ),
     ),
@@ -667,11 +667,11 @@ widget ReportRow = Box(
       ),
     ),
     switch args.r.hasGoal {
-      true: Padding(padding: [0.0, 6.0, 0.0, 0.0], child: Text(text: args.r.goal, maxLines: 2, overflow: "ellipsis", style: { fontSize: 12.0, color: data.theme.fg, height: 1.35 })),
+      true: Padding(padding: [0.0, 6.0, 0.0, 0.0], child: Text(text: args.r.goal, style: { fontSize: 12.0, color: data.theme.fg, height: 1.35 })),
       default: SizedBox(),
     },
     switch args.r.hasReply {
-      true: Padding(padding: [0.0, 4.0, 0.0, 0.0], child: Text(text: args.r.reply, maxLines: 3, overflow: "ellipsis", style: { fontSize: 11.5, color: data.theme.dim, height: 1.35 })),
+      true: Padding(padding: [0.0, 4.0, 0.0, 0.0], child: Text(text: args.r.reply, style: { fontSize: 11.5, color: data.theme.dim, height: 1.35 })),
       default: SizedBox(),
     },
     switch args.r.hasFacts {
@@ -752,7 +752,7 @@ widget detail = SingleChildScrollView(
         children: [
           Dot(color: data.card.color, size: 10.0),
           SizedBox(width: 10.0),
-          Expanded(child: Text(text: data.title, maxLines: 2, overflow: "ellipsis", style: { fontSize: 17.0, fontWeight: "w600", color: data.theme.fg })),
+          Expanded(child: Text(text: data.title, style: { fontSize: 17.0, fontWeight: "w600", color: data.theme.fg })),
           SizedBox(width: 10.0),
           Pill(text: data.card.badge, tone: data.card.badgeTone),
           SizedBox(width: 8.0),

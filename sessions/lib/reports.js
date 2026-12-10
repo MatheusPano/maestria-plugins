@@ -3,7 +3,7 @@
 
 const path = require('path');
 const { plain, split } = require('./cards');
-const { concluded, ownedPrs } = require('./state');
+const { concluded, ownedPrs, unwrap } = require('./state');
 
 const GOAL_CHARS = 500;
 const TEXT_CHARS = 300;
@@ -60,19 +60,20 @@ function toolLine(payload) {
 }
 
 function draftOf({ sessionId, tabId = null, name = '', cwd = '', branch = '' }, now) {
-  return { sessionId, tabId, name, cwd, branch, start: now, lastEventAt: now, turns: 0, busy: false, goal: '', lastPrompt: '', lastReply: '', lastTool: null, tokens: 0, prs: [], task: null, commits: null };
+  return { v: 2, sessionId, tabId, name, cwd, branch, start: now, lastEventAt: now, turns: 0, busy: false, goal: '', lastPrompt: '', lastReply: '', lastTool: null, tokens: 0, prs: [], task: null, commits: null };
 }
 
-/** Folds one hook into the draft; true when the change is worth persisting now (a turn opened or closed). */
-function applyHook(draft, name, p, now) {
+/** Folds one hook into the draft ([byUser] false: a prompt you did not type keeps the one you did); true when the change is worth persisting now (a turn opened or closed). */
+function applyHook(draft, name, p, now, { byUser = true } = {}) {
   draft.lastEventAt = now;
   const wasBusy = draft.busy;
   if (name === 'UserPromptSubmit') {
-    const text = oneLine(p.prompt);
+    const text = oneLine(unwrap(p.prompt));
     if (text) {
       if (!MACHINE.test(p.prompt)) {
         if (!draft.goal) draft.goal = cut(text, GOAL_CHARS);
-        draft.lastPrompt = cut(text, TEXT_CHARS);
+        if (byUser || !draft.lastPrompt) draft.lastPrompt = cut(text, TEXT_CHARS);
+        if (byUser) delete draft.resumedFrom;
         draft.fullPrompt = plain(p.prompt).trim().slice(0, PROMPT_CHARS);
         if (!FRAMED.test(p.prompt)) addPrs(draft, urlsIn(p.prompt), true);
       }

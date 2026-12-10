@@ -43,14 +43,14 @@ test('Sua vez reasons by priority: prompt, continue, error, open PR, concluded, 
   const merged = { ...noError, facts: { ...noError.facts, prs: [PR(1, 'MERGED')] } };
   assert.deepEqual([...of(merged), stateOf(merged, NOW).reason.text], ['yours', 'done', false, 'concluiu: PRs mergeados']);
   const question = { ...merged, facts: { ...merged.facts, prs: [] } };
-  assert.deepEqual(of(question), ['yours', 'question', false]);
+  assert.deepEqual(of(question), ['yours', 'question', true]);
   assert.deepEqual(of({ ...question, reply: { text: 'Pronto, testes verdes.', at: NOW - MIN } }), ['yours', 'turn', false]);
   assert.equal(stateOf(tab({ status: 'ready' }, { lastEventAt: 0 }), NOW).reason.text, 'esperando o primeiro pedido');
-  assert.deepEqual(REASONS, ['prompt', 'continue', 'error', 'pr', 'done', 'question', 'turn']);
+  assert.deepEqual(REASONS, ['prompt', 'continue', 'error', 'silent', 'pr', 'done', 'question', 'turn']);
 });
 
 test('the reply kept by the hooks counts when the transcript gives none; a PR closed without merge is not concluded', () => {
-  assert.deepEqual(of(tab({}, { lastReply: 'Qual dos dois?', replyAt: NOW - MIN })), ['yours', 'question', false]);
+  assert.deepEqual(of(tab({}, { lastReply: 'Qual dos dois?', replyAt: NOW - MIN })), ['yours', 'question', true]);
   assert.equal(concluded({ prs: [PR(1, 'MERGED'), PR(2, 'CLOSED')] }), false);
   assert.equal(concluded({ prs: [PR(1, 'MERGED')] }), true);
   assert.equal(concluded({ prs: [], task: { number: 'TASK#1', state: 'FINISHED' } }), true);
@@ -99,4 +99,33 @@ test('only a PR of its own drives the reason and the conclusion: created by it, 
   assert.equal(concluded({ prs: [PR(1, 'MERGED', 'ok', false)] }), false, 'a merged PR of someone else concludes nothing');
   assert.equal(concluded({ prs: [PR(1, 'MERGED', 'ok', false), PR(2, 'MERGED')] }), true);
   assert.deepEqual(ownedPrs({ branch: 'b', prs: [other, { ...other, url: 'u2', head: 'b' }, { ...other, url: 'u3', own: true }] }).map((p) => p.url), ['u2', 'u3']);
+});
+
+test('background work with no hook for over an hour and the turn over is Sua vez, red, with its age', () => {
+  const H = 60 * MIN;
+  const quiet = tab({ backgroundCommands: true }, { lastEventAt: NOW - 13 * H });
+  assert.deepEqual(of(quiet), ['yours', 'silent', false], 'a command alone may be a server: Sua vez, not red');
+  assert.deepEqual(of(tab({ backgroundAgents: 1 }, { lastEventAt: NOW - 2 * H })), ['yours', 'silent', true]);
+  assert.equal(stateOf(quiet, NOW).reason.text, 'comando em segundo plano sem sinal há 13 h');
+  assert.equal(stateOf(tab({ backgroundAgents: 1 }, { lastEventAt: NOW - 2 * H }), NOW).reason.text, '1 agente em segundo plano sem sinal há 2 h');
+  assert.deepEqual(of(tab({ backgroundCommands: true }, { lastEventAt: NOW - 50 * MIN })), ['running'], 'under an hour it still runs');
+  assert.deepEqual(of(tab({ status: 'tool', backgroundCommands: true }, { busy: true, lastEventAt: NOW - 3 * H })), ['running'], 'a turn still open is not stuck background work');
+});
+
+test('unwrap drops the pasted_content envelope, with or without an id or a stray backslash', () => {
+  const { unwrap } = require('../lib/state');
+  assert.equal(unwrap('<pasted_content id="8352">\nO William achou\n</pasted_content id="8352">'), 'O William achou');
+  assert.equal(unwrap('<\\pasted_content id="8352"> O William'), 'O William');
+  assert.equal(unwrap('faz isso <pasted_content>x</pasted_content>').replace(/\s+/g, ' '), 'faz isso x');
+});
+
+test('a reply that needs you (a question or a blocker) is red and quotes the sentence', () => {
+  const blocked = tab({}, { lastReply: 'Levantei os logs de ontem.\n\nPara continuar preciso do Loki, e o cofre está trancado desde o reboot.', replyAt: NOW - MIN });
+  assert.deepEqual(of(blocked), ['yours', 'question', true]);
+  assert.equal(stateOf(blocked, NOW).reason.text, 'precisa de você: “Para continuar preciso do Loki, e o cofre está trancado desde o reboot.”');
+  assert.equal(stateOf(tab({}, { lastReply: 'Fiz o A. Sigo com o B?', replyAt: NOW - MIN }), NOW).reason.text, 'precisa de você: “Sigo com o B?”');
+  for (const calm of ['Pronto, testes verdes e PR mergeado.', 'Não preciso de nada mais aqui.', 'Corrigi o guard: agora o usuário sem acesso recebe 403.', 'O endpoint fica bloqueado para quem não é admin.']) {
+    assert.deepEqual(of(tab({}, { lastReply: calm, replyAt: NOW - MIN })), ['yours', 'turn', false], calm);
+  }
+  assert.deepEqual(of(tab({}, { lastReply: 'Estou sem acesso ao Grafana.', replyAt: NOW - MIN })), ['yours', 'question', true]);
 });

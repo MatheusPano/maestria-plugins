@@ -4,7 +4,7 @@
 const { colorOf, bare, isOpen } = require('./links');
 const cleanup = require('./cleanup');
 const { hours, liveOf } = require('./cards');
-const { stateOf, staleOf, behindOf, behind, prNumber } = require('./state');
+const { stateOf, staleOf, behindOf, behind, prNumber, unwrap } = require('./state');
 const manager = require('./manager');
 
 const STATUS_TONE = {
@@ -48,7 +48,7 @@ function subtitleOf(st, session) {
   if (st.state === 'yours') return `Sua vez · ${reasonText(st.reason)}`;
   if (behindOf(session)) return `Rodando · ${behind(session)}`;
   const act = session.activity || {};
-  const doing = act.lastTool || (session.facts && session.facts.lastTool && session.facts.lastTool.line) || act.lastPrompt || '';
+  const doing = act.lastTool || (session.facts && session.facts.lastTool && session.facts.lastTool.line) || unwrap(act.lastPrompt) || '';
   return doing ? `Rodando · ${doing}` : 'Rodando';
 }
 
