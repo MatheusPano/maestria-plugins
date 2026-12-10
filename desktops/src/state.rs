@@ -57,16 +57,17 @@ fn deletable(n: u8) -> bool {
     (FIRST + 1..=LAST).contains(&n)
 }
 
-/// The folders the `foldersN` setting gives desktop `n`; `None` (every folder) when the list is
-/// empty or missing.
-pub fn folders_of(settings: &Value, n: u8) -> Option<Vec<String>> {
+/// The folders the `foldersN` setting gives desktop `n`; `None` (every folder) when it is `null`
+/// or missing. An empty list means no folder, unless `empty_is_all`: a Maestria older than
+/// `screenFolders: 2` has no "every folder" value and saves `[]` for it.
+pub fn folders_of(settings: &Value, n: u8, empty_is_all: bool) -> Option<Vec<String>> {
     let list: Vec<String> = settings
         .get(format!("folders{n}"))?
         .as_array()?
         .iter()
         .filter_map(|v| v.as_str().map(str::to_owned))
         .collect();
-    (!list.is_empty()).then_some(list)
+    (!(empty_is_all && list.is_empty())).then_some(list)
 }
 
 pub fn plan_goto(cur: u8, target: u8, existing: &[u8]) -> Vec<Op> {
@@ -221,25 +222,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn folders_come_from_the_setting_of_each_desktop_and_empty_means_all() {
+    fn folders_come_from_the_setting_of_each_desktop_and_null_means_all() {
         let settings = serde_json::json!({
             "folders1": ["/r/gerentes"],
             "folders2": ["/r/lms", "/r/triinco"],
             "folders3": [],
             "folders4": "nada",
+            "folders5": null,
         });
         assert_eq!(
-            folders_of(&settings, 1),
+            folders_of(&settings, 1, false),
             Some(vec!["/r/gerentes".to_owned()])
         );
         assert_eq!(
-            folders_of(&settings, 2),
+            folders_of(&settings, 2, false),
             Some(vec!["/r/lms".to_owned(), "/r/triinco".to_owned()])
         );
-        assert_eq!(folders_of(&settings, 3), None);
-        assert_eq!(folders_of(&settings, 4), None);
-        assert_eq!(folders_of(&settings, 5), None);
-        assert_eq!(folders_of(&Value::Null, 1), None);
+        assert_eq!(folders_of(&settings, 3, false), Some(Vec::new()));
+        assert_eq!(folders_of(&settings, 4, false), None);
+        assert_eq!(folders_of(&settings, 5, false), None);
+        assert_eq!(folders_of(&settings, 6, false), None);
+        assert_eq!(folders_of(&Value::Null, 1, false), None);
+    }
+
+    #[test]
+    fn an_older_maestria_saves_every_folder_as_an_empty_list() {
+        let settings = serde_json::json!({"folders1": [], "folders2": ["/r/lms"]});
+        assert_eq!(folders_of(&settings, 1, true), None);
+        assert_eq!(
+            folders_of(&settings, 2, true),
+            Some(vec!["/r/lms".to_owned()])
+        );
     }
 
     #[test]
