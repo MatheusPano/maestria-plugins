@@ -55,7 +55,8 @@ Tela própria do plugin, juntando todos os gerentes: **Precisa de você** (com o
 ## Guia do gerente (ADR-0007)
 
 `sessions/guide/INDEX.md` é um índice curto que aponta para arquivos pequenos. O plugin entrega o índice a todo
-gerente que abre; o gerente mantém o guia atualizado sozinho, commitando direto na main.
+gerente que abre; o gerente mantém o guia atualizado sozinho, abrindo um PR só com a mudança do guia e
+fazendo o merge na hora (`gh pr create` e `gh pr merge`).
 
 ## Suíte (ADR-0008)
 
