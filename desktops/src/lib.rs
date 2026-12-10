@@ -88,7 +88,7 @@ async fn place_folders(host: &Host, settings: &Value, n: u8) -> Result<()> {
     if host.capability(SCREEN_FOLDERS) == 0 {
         return Ok(());
     }
-    let folders = state::folders_of(settings, n);
+    let folders = state::folders_of(settings, n, host.capability(SCREEN_FOLDERS) < 2);
     host.screen_set_folders(screen_id(n).as_deref(), folders.as_deref())
         .await?;
     Ok(())
@@ -96,7 +96,7 @@ async fn place_folders(host: &Host, settings: &Value, n: u8) -> Result<()> {
 
 async fn place_all_folders(host: &Host, settings: &Value) -> Result<()> {
     if host.capability(SCREEN_FOLDERS) == 0 {
-        if (FIRST..=LAST).any(|n| state::folders_of(settings, n).is_some()) {
+        if (FIRST..=LAST).any(|n| state::folders_of(settings, n, true).is_some()) {
             host.log(TOO_OLD_FOLDERS);
         }
         return Ok(());

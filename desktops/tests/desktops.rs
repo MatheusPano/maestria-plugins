@@ -426,6 +426,33 @@ async fn startup_gives_each_desktop_its_folders_and_the_rest_every_folder() {
 }
 
 #[tokio::test]
+async fn with_screen_folders_2_an_empty_list_is_no_folder_and_null_every_folder() {
+    let fake = host();
+    fake.respond("settings.get", |_| {
+        Ok(json!({"folders1": null, "folders2": [], "folders4": ["/r/atlas"]}))
+    });
+    fake.respond("screen.list", |_| {
+        Ok(json!([
+            {"id": null, "title": "sessões", "current": true},
+            {"id": "maestria.desktops/2", "title": "desktop 2", "current": false},
+            {"id": "maestria.desktops/4", "title": "desktop 4", "current": false}
+        ]))
+    });
+    fake.initialize(&[("screens", 1), ("screenFolders", 2)])
+        .await
+        .unwrap();
+    settled(&fake).await;
+    assert_eq!(
+        folder_calls(&fake),
+        vec![
+            json!({"id": null, "folders": null}),
+            json!({"id": "maestria.desktops/2", "folders": []}),
+            json!({"id": "maestria.desktops/4", "folders": ["/r/atlas"]}),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_new_desktop_gets_its_folders_before_you_enter_it() {
     let fake = host();
     fake.respond("settings.get", |_| {
