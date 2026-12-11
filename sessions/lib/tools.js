@@ -81,8 +81,19 @@ async function open({ cwd, name, prompt, model }, ctx) {
   const { tabId, model: set } = (await modelOf.openClaude(ctx.request, params, asked, { sleep: ctx.sleep })) || {};
   if (!tabId) throw new ToolError('A Maestria não devolveu a aba da sessão nova.');
   if (parent) ctx.links.add({ tabId, parent, name: label });
+  const boss = parent ? ctx.links.nodes[parent] : null;
+  const index = boss && !boss.guided && ctx.guide ? ctx.guide() : null;
+  if (index) boss.guided = true;
   ctx.save();
-  return ok({ tabId, name: params.label, cwd: dir, prompted: Boolean(text), ...(asked ? { model: set } : {}), color: color ? colorOf(color).id : null });
+  return ok({
+    tabId,
+    name: params.label,
+    cwd: dir,
+    prompted: Boolean(text),
+    ...(asked ? { model: set } : {}),
+    color: color ? colorOf(color).id : null,
+    ...(index ? { managerGuide: index } : {}),
+  });
 }
 
 function summary(s, links, sent, replyOf) {

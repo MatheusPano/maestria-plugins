@@ -97,11 +97,13 @@ test('depois do /clear a aba ganha outro sessionId e o nó segue a aba; se a con
     { id: 't9', sessionId: 's9' },
   ]);
   now = 10;
+  l.nodes[k].guided = true;
   l.reconcile([
     { id: 't1', sessionId: 's2', cwd: '/r' },
     { id: 't9', sessionId: 's9' },
   ]);
   assert.deepEqual([l.nodes[k].tabId, l.nodes[k].sessionId, l.nodes[k].seenAt, l.nodes[k].cwd], ['t1', 's2', 10, '/r']);
+  assert.equal(l.nodes[k].guided, undefined, 'the cleared conversation gets the guide again');
   l.reconcile([
     { id: 't1', sessionId: 's9' },
     { id: 't2', sessionId: 's2' },

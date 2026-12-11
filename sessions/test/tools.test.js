@@ -75,6 +75,19 @@ test('quem chama vira gerente: a aba dele ganha a cor, e a nova fica ligada a el
   assert.equal(ctx.saves(), 1);
 });
 
+test('a session that becomes a manager gets the guide index with its first successful sessions_open, once', async () => {
+  const ctx = makeCtx({ guide: () => 'INDEX' });
+  assert.equal(body(await tools.handle('sessions_open', { cwd: '/srv/app', name: 'a' }, ctx)).managerGuide, 'INDEX');
+  assert.equal(body(await tools.handle('sessions_open', { cwd: '/srv/app', name: 'b' }, ctx)).managerGuide, undefined);
+  ctx.tabId = 'tab9';
+  assert.equal(body(await tools.handle('sessions_open', { cwd: '/srv/app', name: 'c' }, ctx)).managerGuide, 'INDEX', 'a session that becomes a manager');
+  ctx.tabId = 'me';
+  ctx.links.nodes[ctx.links.byTab('me')].guided = false;
+  const bad = await tools.handle('sessions_open', { cwd: '/srv/app', name: 'd', model: 'bad model!' }, ctx);
+  assert.equal(bad.isError, true);
+  assert.equal(body(await tools.handle('sessions_open', { cwd: '/srv/app', name: 'e' }, ctx)).managerGuide, 'INDEX', 'a failed open does not use it up');
+});
+
 test('um filho que abre outra sessão passa a mesma cor adiante, sem renomear de novo', async () => {
   const ctx = makeCtx();
   await tools.handle('sessions_open', { cwd: '/srv/app', name: 'filho' }, ctx);
