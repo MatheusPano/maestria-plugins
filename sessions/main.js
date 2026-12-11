@@ -30,6 +30,8 @@ const manager = require('./lib/manager');
 const { Pedidos } = require('./lib/pedidos');
 const { PedidoSync, wiboorTasks } = require('./lib/pedido-sync');
 const reminder = require('./lib/reminder');
+const { PedidoWatch } = require('./lib/pedido-watch');
+const { judge } = require('./lib/pedido-judge');
 
 const MANAGER_BRIEF = [
   'Você é um gerente de sessões na Maestria. Divida o trabalho e delegue: abra uma sessão por frente com sessions_open',
@@ -72,6 +74,7 @@ const state = {
   continuing: new Set(),
   pedidos: null,
   pedidoSync: null,
+  pedidoWatch: null,
 };
 const PANEL = 'painel';
 const LEGACY_PANEL = 'painel:';
@@ -374,6 +377,7 @@ async function refresh() {
   if (state.reporter) state.reporter.pollFacts(sessions).catch((e) => mx.log('facts:', e.message));
   const auto = await closeDone(sessions);
   deliverPending(sessions);
+  if (state.pedidoWatch) state.pedidoWatch.review(sessions).catch((e) => mx.log('pedidos:', e.message));
   if (reconciled || gone.length || settled || auto) writeLinks();
   await sendOnce(
     state.retitled,
@@ -649,6 +653,14 @@ function startPedidos() {
     settings: () => ({ space: setting('pedidosSpace', 'Maestria'), executor: setting('pedidosExecutor', 'William') }),
     log,
   });
+  state.pedidoWatch = new PedidoWatch({
+    pedidos: state.pedidos,
+    judge: judge(),
+    doneFact: (p) => state.pedidoSync.doneFact(p),
+    send: nudgeManager,
+    file: path.join(dir, 'pedido-nudges.json'),
+    log,
+  });
   try {
     const how = reminder.install();
     if (how !== 'present') mx.log(`pedidos: reminder hook ${how} in ${reminder.settingsPath()}`);
@@ -656,6 +668,20 @@ function startPedidos() {
     mx.log('pedidos: reminder hook not installed:', e.message);
   }
   setInterval(() => state.pedidoSync.settle().catch((e) => mx.log('pedidos:', e.message)), PEDIDO_SETTLE_MS).unref();
+}
+
+/** The last reply of tab [tabId], read from its conversation (the Stop payload may not carry it). */
+function lastReplyOf(tabId) {
+  const s = state.lastSessions.find((x) => x.id === tabId);
+  const r = s && s.sessionId ? readReply(s.sessionId, s.cwd) : null;
+  return (r && r.text) || '';
+}
+
+/** The 24 h nudge goes into the manager's tab, woken first when it hibernated. */
+async function nudgeManager(tabId, text) {
+  const s = ((await mx.request('sessions.list')) || []).find((x) => x.id === tabId);
+  if (!s) throw new Error(`no tab ${tabId}`);
+  await typeInto(wakeIo, s, text);
 }
 
 mx.onNotification('settings.changed', ({ settings }) => {
@@ -727,6 +753,7 @@ mx.onNotification('event', ({ type, tabId, name, payload }) => {
     if (state.reporter)
       state.reporter.hook(name, payload, state.lastSessions.find((s) => s.id === tabId) || null, { byUser: name !== 'UserPromptSubmit' || Boolean(own) });
     nodeHook(name, tabId, payload, own);
+    if (state.pedidoWatch) state.pedidoWatch.hook(name, tabId, payload, () => lastReplyOf(tabId)).catch((e) => mx.log('pedidos:', e.message));
   }
   if (type === 'sidebar.shown' || type === 'hook' || String(type).startsWith('session.')) schedule();
 });

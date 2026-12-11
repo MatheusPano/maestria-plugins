@@ -32,7 +32,7 @@ instalado pelo plugin no `settings.json` do usuário (ADR-0010).
 
 1. Fato: task FINISHED, PR merged, deploy registrado.
 2. Sem fato, no `Stop` da sessão ligada, um modelo pequeno lê a última resposta e decide, guardando a frase em
-   `doneQuote`.
+   `doneQuote`. O modelo é um `claude -p` no Haiku (ADR-0011).
 3. O William corrige com um clique (✓ ou reabrir); `doneBy: user` vence os outros.
 
 Pedido `work` ganha task no Wiboor ao ser registrado, e ela fecha quando o pedido fica `done` (ADR-0009).
