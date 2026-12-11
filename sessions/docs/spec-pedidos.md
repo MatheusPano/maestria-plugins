@@ -22,9 +22,9 @@ Persistência em `dataDir/pedidos.json`; histórico diário junto dos relatório
 
 ## Registro (ADR-0002)
 
-Ferramenta MCP `pedidos_register({ items: [{title, text, kind, updates?: id}] })`, disponível a toda sessão.
+Ferramenta MCP `sessions_pedidos_register({ items: [{title, text, kind, updates?: id}] })`, disponível a toda sessão.
 O gerente quebra a mensagem do William em pedidos; uma sessão que recebe mensagem direta registra ela mesma.
-Correção de um pedido existente passa `updates` em vez de criar outro. `pedidos_attach({id, session?, task?,
+Correção de um pedido existente passa `updates` em vez de criar outro. `sessions_pedidos_attach({id, session?, task?,
 pr?})` liga sessão, task e PR. O lembrete de registrar vem de um hook `UserPromptSubmit` curto (~30 tokens),
 instalado pelo plugin no `settings.json` do usuário (ADR-0010).
 
@@ -68,7 +68,7 @@ Merge só com a suíte toda verde.
 ## Fatias
 
 1. **Núcleo** (sozinha, primeiro): `package.json` + ESLint + Prettier + `npm run check`; modelo de Pedido e
-   persistência; `pedidos_register` / `pedidos_attach`; hook `UserPromptSubmit`; ligação com Wiboor.
+   persistência; `sessions_pedidos_register` / `sessions_pedidos_attach`; hook `UserPromptSubmit`; ligação com Wiboor.
 2. Em paralelo, depois do núcleo mergeado:
    - **Tela**: tela global e "Pendente" por gerente.
    - **Notificações** e correção por clique.

@@ -36,11 +36,11 @@ test('who registers: the manager for itself, its session for it, a loose session
   assert.deepEqual(callerOf(setup('x').ctx), { manager: null, session: 'x' });
 });
 
-test('pedidos_register: a manager splits the message; work gets its task; it is told to attach', async () => {
+test('sessions_pedidos_register: a manager splits the message; work gets its task; it is told to attach', async () => {
   const { ctx, created } = setup('m');
   const r = body(
     await tools.handle(
-      'pedidos_register',
+      'sessions_pedidos_register',
       {
         items: [
           { title: 'Ceph', text: 'atualiza o Ceph', kind: 'work', space: 'Infra' },
@@ -54,28 +54,28 @@ test('pedidos_register: a manager splits the message; work gets its task; it is 
     { id: 'p1', title: 'Ceph', kind: 'work', state: 'queued', task: 'TASK#9' },
     { id: 'p2', title: 'curso 3966', kind: 'question', state: 'queued' },
   ]);
-  assert.match(r.next, /pedidos_attach/);
+  assert.match(r.next, /sessions_pedidos_attach/);
   assert.deepEqual(created, [['p1', 'Infra']]);
 });
 
-test('pedidos_register with updates corrects the pedido; turning it into work gives it its task', async () => {
+test('sessions_pedidos_register with updates corrects the pedido; turning it into work gives it its task', async () => {
   const { ctx, created, pedidos } = setup('s');
-  await tools.handle('pedidos_register', { items: [{ title: 'banner', kind: 'question' }] }, ctx);
-  const r = body(await tools.handle('pedidos_register', { items: [{ updates: 'p1', title: 'banner do LMS', kind: 'work' }] }, ctx));
+  await tools.handle('sessions_pedidos_register', { items: [{ title: 'banner', kind: 'question' }] }, ctx);
+  const r = body(await tools.handle('sessions_pedidos_register', { items: [{ updates: 'p1', title: 'banner do LMS', kind: 'work' }] }, ctx));
   assert.deepEqual(r, { pedidos: [{ id: 'p1', title: 'banner do LMS', kind: 'work', state: 'doing', task: 'TASK#9' }] });
   assert.deepEqual(created, [['p1', undefined]]);
   assert.equal(pedidos.list().length, 1);
 });
 
-test('pedidos_attach starts a queued pedido; a bad call is an error, not a log line', async () => {
+test('sessions_pedidos_attach starts a queued pedido; a bad call is an error, not a log line', async () => {
   const { ctx, logs } = setup('m');
-  await tools.handle('pedidos_register', { items: [{ title: 'a', kind: 'question' }] }, ctx);
-  const r = body(await tools.handle('pedidos_attach', { id: 'p1', session: 's', pr: 'https://github.com/o/r/pull/3' }, ctx));
+  await tools.handle('sessions_pedidos_register', { items: [{ title: 'a', kind: 'question' }] }, ctx);
+  const r = body(await tools.handle('sessions_pedidos_attach', { id: 'p1', session: 's', pr: 'https://github.com/o/r/pull/3' }, ctx));
   assert.deepEqual(r, { id: 'p1', title: 'a', kind: 'question', state: 'doing' });
-  const bad = await tools.handle('pedidos_attach', { id: 'p7', session: 's' }, ctx);
+  const bad = await tools.handle('sessions_pedidos_attach', { id: 'p7', session: 's' }, ctx);
   assert.equal(bad.isError, true);
   assert.match(bad.content[0].text, /No pedido p7/);
-  const empty = await tools.handle('pedidos_register', { items: [] }, ctx);
+  const empty = await tools.handle('sessions_pedidos_register', { items: [] }, ctx);
   assert.equal(empty.isError, true);
   assert.deepEqual(logs, []);
 });
