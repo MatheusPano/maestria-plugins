@@ -51,7 +51,8 @@ Tela própria do plugin, juntando todos os gerentes: **Precisa de você** (com o
 
 ## Notificações (ADR-0005)
 
-`window.notify` para começou, feito, travou e precisa de você. Clicar abre a tela no pedido.
+`window.notify` para começou, feito, travou e precisa de você. Clicar abre a tela no pedido: no Linux pelo
+`notify-send -A` do próprio plugin, que devolve o clique (ADR-0012).
 
 ## Guia do gerente (ADR-0007)
 

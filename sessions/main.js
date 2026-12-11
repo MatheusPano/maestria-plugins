@@ -29,6 +29,7 @@ const usage = require('./lib/usage');
 const manager = require('./lib/manager');
 const { Pedidos } = require('./lib/pedidos');
 const { PedidoSync, wiboorTasks } = require('./lib/pedido-sync');
+const { PedidoNotices, desktop } = require('./lib/pedido-notices');
 const reminder = require('./lib/reminder');
 const { PedidoWatch } = require('./lib/pedido-watch');
 const { judge } = require('./lib/pedido-judge');
@@ -75,6 +76,9 @@ const state = {
   pedidos: null,
   pedidoSync: null,
   pedidoWatch: null,
+  pedidoNotices: null,
+  /** The Pedidos screen (TASK#96753) sets this to open itself at a pedido id; until then a click opens the pedido's tab. */
+  openPedidos: null,
 };
 const PANEL = 'painel';
 const LEGACY_PANEL = 'painel:';
@@ -667,6 +671,14 @@ function startPedidos() {
   } catch (e) {
     mx.log('pedidos: reminder hook not installed:', e.message);
   }
+  state.pedidoNotices = new PedidoNotices({
+    pedidos: state.pedidos,
+    file: path.join(dir, 'pedido-notices.json'),
+    show: desktop({ execFile, request: mx.request, log }),
+    open: openPedido,
+    log,
+  });
+  process.on('exit', () => state.pedidoNotices.stop());
   setInterval(() => state.pedidoSync.settle().catch((e) => mx.log('pedidos:', e.message)), PEDIDO_SETTLE_MS).unref();
 }
 
@@ -682,6 +694,17 @@ async function nudgeManager(tabId, text) {
   const s = ((await mx.request('sessions.list')) || []).find((x) => x.id === tabId);
   if (!s) throw new Error(`no tab ${tabId}`);
   await typeInto(wakeIo, s, text);
+}
+
+/** A notification click: the Pedidos screen at [id] when there is one, else the pedido's latest open tab or its manager. */
+async function openPedido(id) {
+  if (state.openPedidos) return state.openPedidos(id);
+  const p = state.pedidos.get(id);
+  const open = new Set(((await mx.request('sessions.list')) || []).filter(isOpen).map((s) => s.id));
+  const tabs = p ? [...p.sessions].reverse().concat(p.manager || []) : [];
+  const tabId = tabs.map((t) => state.links.current(t) || t).find((t) => open.has(t));
+  if (tabId) return mx.request('session.focus', { tabId });
+  return showPanel(ALL, 'raise');
 }
 
 mx.onNotification('settings.changed', ({ settings }) => {
