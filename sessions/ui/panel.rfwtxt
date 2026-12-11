@@ -10,6 +10,7 @@ widget root = Column(
     Top(),
     Meta(),
     Tell(),
+    Pending(),
     Container(height: 1.0, color: data.theme.border),
     Expanded(
       child: switch data.editor.show {
@@ -1081,4 +1082,196 @@ widget Check = Pressable(
       default: SizedBox(),
     },
   ),
+);
+
+// The manager's "Pendente": its open pedidos on top of its panel, the ones open for more than 24 h first and in red
+// (lib/pedidos-view.js). ✓ marks one done by you; the chip opens the Pedidos screen.
+widget Pending = switch data.pending.show {
+  true: Padding(
+    padding: [14.0, 0.0, 14.0, 10.0],
+    child: Container(
+      padding: [10.0, 8.0, 10.0, 8.0],
+      decoration: { type: "box", color: data.theme.sidebar, borderRadius: [{ x: 8.0 }], border: [{ color: data.theme.border, width: 1.0 }] },
+      child: Column(
+        crossAxisAlignment: "stretch",
+        children: [
+          Wrap(
+            spacing: 8.0,
+            runSpacing: 6.0,
+            crossAxisAlignment: "center",
+            children: [
+              Row(
+                mainAxisSize: "min",
+                children: [
+                  Text(text: "Pendente", style: { fontSize: 12.5, fontWeight: "w600", color: data.theme.fg }),
+                  SizedBox(width: 6.0),
+                  Pill(text: data.pending.count, tone: "faint"),
+                ],
+              ),
+              Chip(icon: "check", label: "tela de pedidos", act: "pedidos"),
+            ],
+          ),
+          SizedBox(height: 4.0),
+          ...for r in data.pending.rows:
+            PendingRow(r: r),
+          switch data.pending.hasMore {
+            true: Fold(text: data.pending.more, act: "pedidos"),
+            default: SizedBox(),
+          },
+        ],
+      ),
+    ),
+  ),
+  default: SizedBox(),
+};
+
+widget PendingRow = Padding(
+  padding: [0.0, 4.0, 0.0, 0.0],
+  child: Wrap(
+    spacing: 6.0,
+    runSpacing: 2.0,
+    crossAxisAlignment: "center",
+    children: [
+      Row(
+        mainAxisSize: "min",
+        children: [
+          Dot(color: switch args.r.red { true: data.theme.red, default: data.theme.faint }, size: 7.0),
+          SizedBox(width: 6.0),
+          Flexible(
+            child: Text(
+              text: args.r.title,
+              maxLines: 1,
+              overflow: "ellipsis",
+              style: { fontSize: 12.0, color: switch args.r.red { true: data.theme.red, default: data.theme.fg } },
+            ),
+          ),
+        ],
+      ),
+      Row(
+        mainAxisSize: "min",
+        children: [
+          Pill(text: args.r.badge, tone: args.r.badgeTone),
+          SizedBox(width: 4.0),
+          IconButton(icon: "check", tooltip: "feito", size: 13.0, extent: 24.0, onPressed: event "act" { a: args.r.act }),
+        ],
+      ),
+    ],
+  ),
+);
+
+// The Pedidos screen: every manager's pedidos in Precisa de você, Fazendo and Feito hoje, the ones open for more than
+// 24 h in red on top (lib/pedidos-view.js). At the 220 px column nothing leaves the box (test/layout.test.js).
+widget pedidos = SingleChildScrollView(
+  id: "pedidos",
+  primary: false,
+  padding: [14.0, 14.0, 14.0, 22.0],
+  child: Column(
+    crossAxisAlignment: "stretch",
+    children: [
+      Text(text: "Pedidos", maxLines: 1, overflow: "ellipsis", style: { fontSize: 17.0, fontWeight: "w600", color: data.theme.fg }),
+      SizedBox(height: 2.0),
+      Text(text: data.summary, style: { fontSize: 12.0, color: data.theme.dim }),
+      SizedBox(height: 14.0),
+      ...for g in data.groups:
+        PedidoGroup(g: g),
+    ],
+  ),
+);
+
+widget PedidoGroup = Padding(
+  padding: [0.0, 0.0, 0.0, 14.0],
+  child: Column(
+    crossAxisAlignment: "stretch",
+    children: [
+      Padding(
+        padding: [4.0, 0.0, 4.0, 8.0],
+        child: Row(
+          children: [
+            Dot(color: switch args.g.tone { "red": data.theme.red, "yellow": data.theme.yellow, "accent": data.theme.accent, "green": data.theme.green, default: data.theme.faint }, size: 8.0),
+            SizedBox(width: 8.0),
+            Expanded(child: Text(text: args.g.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg })),
+            SizedBox(width: 8.0),
+            Pill(text: args.g.count, tone: args.g.tone),
+          ],
+        ),
+      ),
+      switch args.g.isEmpty {
+        true: Padding(padding: [6.0, 0.0, 6.0, 4.0], child: Text(text: args.g.empty, style: { fontSize: 12.0, color: data.theme.faint })),
+        default: SizedBox(),
+      },
+      ...for i in args.g.items:
+        PedidoCard(i: i),
+    ],
+  ),
+);
+
+widget PedidoCard = Padding(
+  padding: [0.0, 0.0, 0.0, 8.0],
+  child: Container(
+    padding: [12.0, 10.0, 12.0, 10.0],
+    decoration: {
+      type: "box",
+      color: data.theme.sidebar,
+      borderRadius: [{ x: 8.0 }],
+      border: [{ color: switch args.i.red { true: data.theme.red, default: data.theme.border }, width: 1.0 }],
+    },
+    child: Column(
+      crossAxisAlignment: "stretch",
+      children: [
+        Wrap(
+          spacing: 8.0,
+          runSpacing: 4.0,
+          crossAxisAlignment: "center",
+          children: [
+            PedidoHead(i: args.i),
+            Pill(text: args.i.badge, tone: args.i.badgeTone),
+            Text(text: args.i.elapsed, maxLines: 1, style: { fontSize: 11.0, color: data.theme.faint }),
+          ],
+        ),
+        Padding(
+          padding: [0.0, 4.0, 0.0, 0.0],
+          child: Text(text: args.i.manager, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.0, color: data.theme.faint }),
+        ),
+        switch args.i.hasText {
+          true: Padding(
+            padding: [0.0, 6.0, 0.0, 0.0],
+            child: Text(text: args.i.text, style: { fontSize: 12.0, height: 1.35, color: switch args.i.textTone { "fg": data.theme.fg, default: data.theme.dim } }),
+          ),
+          default: SizedBox(),
+        },
+        Gap(
+          child: Wrap(
+            spacing: 6.0,
+            runSpacing: 6.0,
+            children: [
+              switch args.i.go {
+                "": SizedBox(),
+                default: Btn(label: "ir para a aba", icon: "terminal", act: args.i.go, kind: "sec"),
+              },
+              switch args.i.confirm {
+                "": SizedBox(),
+                default: Btn(label: "confirmar ✓", icon: "check", act: args.i.confirm, kind: "sec"),
+              },
+              Btn(label: args.i.toggleLabel, icon: "check", act: args.i.toggle, kind: "sec"),
+            ],
+          ),
+        ),
+      ],
+    ),
+  ),
+);
+
+widget PedidoHead = Row(
+  mainAxisSize: "min",
+  children: [
+    Dot(color: args.i.color, size: 8.0),
+    SizedBox(width: 6.0),
+    switch args.i.task {
+      "": SizedBox(),
+      default: Padding(padding: [0.0, 0.0, 6.0, 0.0], child: Text(text: args.i.task, maxLines: 1, style: { fontSize: 11.0, color: data.theme.dim })),
+    },
+    Flexible(
+      child: Text(text: args.i.title, maxLines: 1, overflow: "ellipsis", style: { fontSize: 13.0, fontWeight: "w600", color: data.theme.fg }),
+    ),
+  ],
 );

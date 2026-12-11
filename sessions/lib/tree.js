@@ -200,6 +200,21 @@ function looseItem(links, s) {
   };
 }
 
+/** The way to the Pedidos screen: what waits on you and what is going on, red when one is open for more than 24 h. */
+function pedidosItem(n) {
+  const parts = [n.needs && `${n.needs} precisa${n.needs > 1 ? 'm' : ''} de você`, n.doing && `${n.doing} fazendo`].filter(Boolean);
+  return {
+    title: 'Pedidos',
+    subtitle: parts.join(' · ') || 'nada em aberto',
+    subtitleTone: n.needs ? undefined : 'faint',
+    icon: 'check',
+    tone: n.old ? 'red' : n.needs ? 'yellow' : 'faint',
+    meta: n.old ? `${n.old} 24h` : undefined,
+    metaTone: n.old ? 'red' : undefined,
+    action: 'pedidos',
+  };
+}
+
 function sidebar(links, sessions, ui = {}, now = Date.now()) {
   const linked = new Set(Object.values(links.nodes).map((n) => n.tabId));
   const loose = sessions.filter((s) => s.kind === 'claude' && isOpen(s) && !s.embedded && !linked.has(s.id));
@@ -209,6 +224,7 @@ function sidebar(links, sessions, ui = {}, now = Date.now()) {
     return n.parent ? groupOf(n, live, ui.staleMs || 0, now).red : Boolean(s && s.needsYou);
   }).length;
   const blocks = [
+    ...(ui.pedidos ? [{ type: 'list', flat: true, items: [pedidosItem(ui.pedidos)] }] : []),
     {
       type: 'header',
       title: 'Gerentes',
