@@ -66,7 +66,7 @@ test('every widget the panel calls is defined in the library or comes with the a
   );
   assert.deepEqual(
     Object.keys(LIB).filter((w) => !called.has(w)),
-    ['root', 'detail', 'image', 'doctor', 'cleanup'],
+    ['root', 'detail', 'image', 'doctor', 'cleanup', 'pedidos'],
     'only the roots main.js opens',
   );
 });

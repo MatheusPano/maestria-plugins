@@ -1131,3 +1131,42 @@ test('a tab restored after a reboot is woken without a prompt, and "continuar" s
     sessions.splice(sessions.indexOf(tab), 1);
   }
 });
+
+test('Pedidos: the command opens the screen, the manager panel shows its Pendente, ✓ and reabrir are decided by you', async () => {
+  const { dataDir, keys } = await fresh();
+  const ask = (tool, args, tabId) => handlers.req['tool.call']({ tool, args, tabId, cwd: os.tmpdir() });
+  const reply = await ask('sessions_pedidos_register', { items: [{ title: 'curso 3966', kind: 'question' }] }, 'g');
+  const [p] = JSON.parse(reply.content[0].text).pedidos;
+  handlers.note['view.action']({ viewId: 'sidebar', action: `panel:${keys.g}` });
+  await new Promise((r) => setTimeout(r, 400));
+  const panel = calls.filter(([m, x]) => (m === 'view.open' || m === 'view.update') && x.viewId === 'painel').pop()[1];
+  assert.deepEqual(
+    panel.data.pending.rows.map((r) => [r.title, r.badge, r.act]),
+    [['curso 3966', 'na fila', `pdone:${p.id}`]],
+  );
+  const mark = calls.length;
+  handlers.req['command.invoke']({ command: 'pedidos' });
+  await tick();
+  const opened = calls.slice(mark).find(([m, x]) => m === 'view.open' && x.viewId === 'pedidos')[1];
+  assert.equal(opened.rfw.root, 'pedidos');
+  assert.deepEqual(
+    opened.data.groups.find((g) => g.key === 'doing').items.map((i) => i.title),
+    ['curso 3966'],
+  );
+  handlers.note['view.action']({ viewId: 'pedidos', action: 'act', values: { a: `pdone:${p.id}` } });
+  await new Promise((r) => setTimeout(r, 400));
+  const saved = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'pedidos.json'), 'utf8')).items.find((x) => x.id === p.id);
+  assert.deepEqual([saved().state, saved().doneBy], ['done', 'user']);
+  const { doneAt } = saved();
+  const repainted = calls.filter(([m, x]) => m === 'view.update' && x.viewId === 'pedidos').pop()[1];
+  assert.deepEqual(
+    repainted.data.groups.find((g) => g.key === 'done').items.map((i) => [i.title, i.elapsed.split(' · ')[0]]),
+    [['curso 3966', 'por você']],
+  );
+  handlers.note['view.action']({ viewId: 'pedidos', action: 'act', values: { a: `pdone:${p.id}` } });
+  await tick();
+  assert.equal(saved().doneAt, doneAt, 'a ✓ on a stale row of a done pedido changes nothing');
+  handlers.note['view.action']({ viewId: 'pedidos', action: 'act', values: { a: `preopen:${p.id}` } });
+  await tick();
+  assert.deepEqual([saved().state, saved().doneBy, saved().userSet], ['queued', null, true]);
+});

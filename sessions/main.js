@@ -33,6 +33,7 @@ const reminder = require('./lib/reminder');
 const { PedidoWatch } = require('./lib/pedido-watch');
 const { judge } = require('./lib/pedido-judge');
 const guide = require('./lib/guide');
+const pedidosView = require('./lib/pedidos-view');
 
 const MANAGER_BRIEF = [
   'Você é um gerente de sessões na Maestria. Divida o trabalho e delegue: abra uma sessão por frente com sessions_open',
@@ -76,12 +77,14 @@ const state = {
   pedidos: null,
   pedidoSync: null,
   pedidoWatch: null,
+  pedidosOpen: false,
 };
 const PANEL = 'painel';
 const LEGACY_PANEL = 'painel:';
 const CARD = 'cartao:';
 const DOCTOR = 'diagnostico';
 const CLEANUP = 'limpeza';
+const PEDIDOS = 'pedidos';
 /** Esta subida do plugin: uma resposta pendente de antes do reinício vai pro gerente, não pra aba. */
 const BOOT = `${process.pid}-${Date.now()}`;
 const LIBRARY = fs.readFileSync(path.join(__dirname, 'ui', 'panel.rfwtxt'), 'utf8');
@@ -392,6 +395,7 @@ async function refresh() {
     (w) => w.tint,
     ({ tabId, tint }) => mx.request('session.tint', { tabId, tint }).catch((e) => mx.log('tint:', e.message)),
   );
+  if (state.pedidos) state.ui.pedidos = pedidosView.counts(state.pedidos);
   await mx.request('sidebar.update', sidebar(state.links, sessions, state.ui));
   if (!state.probed) {
     state.probed = true;
@@ -411,6 +415,10 @@ async function refresh() {
       state.open = false;
       state.title = undefined;
     }
+  }
+  if (state.pedidosOpen) {
+    const r = await mx.request('view.update', { viewId: PEDIDOS, data: pedidosData(sessions) }).catch(() => ({ open: false }));
+    if (!r || r.open === false) state.pedidosOpen = false;
   }
   if (state.doctor) {
     const r = await mx.request('view.update', { viewId: DOCTOR, data: doctorData(sessions) }).catch(() => ({ open: false }));
@@ -432,6 +440,7 @@ function panelOf(sessions) {
   const boss = state.current !== ALL && state.links.nodes[state.current];
   p.data.menu = boss ? manager.menu(state.current, { open: sessions.some((s) => s.id === boss.tabId && isOpen(s)) }) : [];
   p.data.hasMenu = p.data.menu.length > 0;
+  p.data.pending = pedidosView.pending(state.pedidos, state.links, boss ? boss.tabId : null);
   if (state.ui.expanded && !state.ui.expanded.startsWith('tell:') && !p.data.editor.show) state.ui.expanded = null;
   p.data.reports = reportView.view(state.reporter.store, { day: state.ui.reportDay, current: reportRoot(state.current) });
   return p;
@@ -682,6 +691,11 @@ function startPedidos() {
   } catch (e) {
     mx.log('guide: SessionStart hook not installed:', e.message);
   }
+  state.pedidos.on((e) => {
+    const p = e.pedido;
+    if (e.type === 'attached' && p.state === 'done' && p.doneBy === 'user' && p.taskId) state.pedidoSync.close(p);
+    schedule();
+  });
   setInterval(() => state.pedidoSync.settle().catch((e) => mx.log('pedidos:', e.message)), PEDIDO_SETTLE_MS).unref();
 }
 
@@ -708,6 +722,7 @@ mx.onRequest('tool.call', ({ tool, args, tabId, cwd }) => tools.handle(tool, arg
 
 mx.onRequest('command.invoke', ({ command, context }) => {
   if (command === 'gerente') createManager(context).catch((e) => mx.log('gerente:', e.message));
+  if (command === 'pedidos') openPedidos().catch((e) => mx.log('pedidos:', e.message));
   return null;
 });
 
@@ -772,6 +787,31 @@ mx.onNotification('event', ({ type, tabId, name, payload }) => {
   }
   if (type === 'sidebar.shown' || type === 'hook' || String(type).startsWith('session.')) schedule();
 });
+
+const pedidosData = (sessions) => pedidosView.screen(state.pedidos, state.links, sessions);
+
+/** The Pedidos screen (ADR-0004): every manager's pedidos, repainted on each change and every refresh. */
+async function openPedidos() {
+  if (!state.pedidos) return null;
+  const sessions = await listSessions();
+  state.pedidosOpen = true;
+  return mx.request('view.open', { viewId: PEDIDOS, title: 'pedidos', rfw: { library: LIBRARY, root: 'pedidos' }, data: pedidosData(sessions) }).catch((e) => {
+    state.pedidosOpen = false;
+    throw e;
+  });
+}
+
+/** ✓ or reopen by a click: doneBy user, which a fact or the model no longer overrides (ADR-0003); ✓ closes the task created for it (ADR-0011), also one created after the click, and confirms a done by the model. */
+function markPedido(id, done) {
+  const p = state.pedidos && state.pedidos.get(id);
+  if (!p) return null;
+  const confirm = done && p.state === 'done' && p.doneBy === 'model';
+  if ((p.state === 'done') === done && !confirm) return null;
+  const to = done ? 'done' : p.sessions.length ? 'doing' : 'queued';
+  const { pedido } = state.pedidos.transition(id, to, { by: 'user', quote: confirm ? p.doneQuote : undefined });
+  if (done && state.pedidoSync) state.pedidoSync.close(pedido);
+  return schedule();
+}
 
 const findings = (sessions) => doctor.diagnose(state.links, sessions, { dataDir: state.dataDir });
 const doctorData = (sessions) => doctor.report(findings(sessions), state.links, sessions);
@@ -1068,6 +1108,8 @@ async function onAction(act, values) {
   }
   if (verb === 'reports') return onReports(a, b);
   if (verb === 'doctor') return openDoctor();
+  if (verb === 'pedidos') return openPedidos();
+  if (verb === 'pdone' || verb === 'preopen') return markPedido(a, verb === 'pdone');
   if (verb === 'cleanup') return openCleanup();
   if (verb.startsWith('clean-')) return onCleanup(verb.slice(6), a);
   if (verb === 'doctor-all') return fixAll();
@@ -1214,7 +1256,7 @@ mx.onNotification('view.action', ({ viewId, action, values }) => {
     onLink(action).catch((e) => mx.log('link', action, e.message));
     return;
   }
-  if (id !== 'sidebar' && id !== PANEL && id !== DOCTOR && id !== CLEANUP && !id.startsWith(CARD)) return;
+  if (id !== 'sidebar' && id !== PANEL && id !== DOCTOR && id !== CLEANUP && id !== PEDIDOS && !id.startsWith(CARD)) return;
   const act = String(action === 'act' ? (values && (values.a || values.action)) || '' : action || (values && values.action) || '');
   onAction(act, values).catch((e) => {
     mx.log('ação', act, e.message);
