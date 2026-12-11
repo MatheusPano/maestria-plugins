@@ -1,7 +1,7 @@
 {
   "id": "maestria.sessions",
   "name": "Sessions",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Gerentes de sessões na Maestria: um claude gerente abre e conduz outras sessões como ferramenta, e as sessões dele herdam a cor do gerente no nome da aba, com [G] no gerente e [S] nas sessões dele (\"▲ [G] tarefas\", \"▲ [S] LMS banner\"). O estado sai só de fatos (hooks, lista de abas, git, gh, Wiboor), nunca do modelo: o gerente não escreve cartão e só acorda quando você escreve para ele ou quando uma sessão dele pergunta com sessions_ask_manager. O painel mostra todas as conversas em Rodando e Sua vez, com o motivo (pergunta ou permissão na aba, interrompida, erro, PR da própria sessão para revisar ou mergear, a resposta termina em pergunta, terminou o turno), o que você pediu, o que ela respondeu, branch, commits e PRs. Uma conversa que concluiu por fato (task finalizada no Wiboor, ou os PRs dela mergeados) e está parada fora da tela fecha a aba sozinha e vira linha dos Relatórios, um dia por vez, com o resultado tirado de fatos e retomar. A lateral mostra cada gerente com as sessões dele, cada linha com o estado e o motivo (\"Sua vez · PR #149\"): Sua vez primeiro, depois Rodando, e as paradas dobradas. \"Fechar abas paradas\" usa um critério só, Sua vez há mais de N dias (1, 3 ou 7), e grava \"encerrada por você\" nos relatórios. O diagnóstico aponta gerente fechado com sessões abertas, conversa sem hooks, conversa viva cujos hooks calaram há mais de 10 min e arquivos soltos.",
   "icon": "icons/sessions.svg",
   "author": "William",
@@ -18,8 +18,8 @@
     "onTool:sessions_close",
     "onTool:sessions_ask_manager",
     "onTool:sessions_card",
-    "onTool:pedidos_register",
-    "onTool:pedidos_attach",
+    "onTool:sessions_pedidos_register",
+    "onTool:sessions_pedidos_attach",
     "onCommand:gerente",
     "onSession"
   ],
@@ -181,8 +181,8 @@
         }
       },
       {
-        "name": "pedidos_register",
-        "description": "Register what William asked as pedidos, the unit the panel follows. A manager splits William's message into one pedido per thing asked (each one, later, pedidos_attach to the session that does it); a session William writes to directly registers his message itself, and is the one doing it. kind work (changes code or infra: gets a Wiboor task at once) or question (a question or a lookup: no task). To correct a pedido already registered, pass updates: its id instead of registering another. Do not register messages from your manager. Returns each pedido's id, state and task.",
+        "name": "sessions_pedidos_register",
+        "description": "Register what William asked as pedidos, the unit the panel follows. A manager splits William's message into one pedido per thing asked (each one, later, sessions_pedidos_attach to the session that does it); a session William writes to directly registers his message itself, and is the one doing it. kind work (changes code or infra: gets a Wiboor task at once) or question (a question or a lookup: no task). To correct a pedido already registered, pass updates: its id instead of registering another. Do not register messages from your manager. Returns each pedido's id, state and task.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -228,14 +228,14 @@
         }
       },
       {
-        "name": "pedidos_attach",
+        "name": "sessions_pedidos_attach",
         "description": "Hang a session, a Wiboor task or a PR on a pedido: the session you opened for it (its tabId: a queued pedido starts), the task it works under (TASK#n, when it already had one), the PR that delivers it (url). A pedido is done by fact when its task is finished or every PR on it is merged.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "id": {
               "type": "string",
-              "description": "The pedido id from pedidos_register."
+              "description": "The pedido id from sessions_pedidos_register."
             },
             "session": {
               "type": "string",

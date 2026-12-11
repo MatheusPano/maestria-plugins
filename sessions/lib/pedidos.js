@@ -98,7 +98,7 @@ class Pedidos {
 
   find(id) {
     const p = this.items.find((x) => x.id === id);
-    if (!p) throw new PedidoError(`No pedido ${id}; see the ids pedidos_register returned.`);
+    if (!p) throw new PedidoError(`No pedido ${id}; see the ids sessions_pedidos_register returned.`);
     return p;
   }
 

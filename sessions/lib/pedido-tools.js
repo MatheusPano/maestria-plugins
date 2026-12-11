@@ -1,5 +1,5 @@
 'use strict';
-// pedidos_register and pedidos_attach (ADR-0002), open to every session. ctx: { tabId, links, pedidos, sync }.
+// sessions_pedidos_register and sessions_pedidos_attach (ADR-0002), open to every session. ctx: { tabId, links, pedidos, sync }.
 
 const { PedidoError } = require('./pedidos');
 
@@ -35,13 +35,13 @@ async function register({ items }, ctx) {
     const task = ctx.sync ? await ctx.sync.taskFor(p, { space: list[i].space }) : p.task;
     out.push(brief({ ...p, task }));
   }
-  return { pedidos: out, ...(by.manager && !by.session ? { next: 'pedidos_attach each pedido to the session you open for it.' } : {}) };
+  return { pedidos: out, ...(by.manager && !by.session ? { next: 'sessions_pedidos_attach each pedido to the session you open for it.' } : {}) };
 }
 
 function attach({ id, session, task, pr }, ctx) {
   return brief(ctx.pedidos.attach({ id, session: session ? String(session).trim() : undefined, task, pr }));
 }
 
-const HANDLERS = { pedidos_register: register, pedidos_attach: attach };
+const HANDLERS = { sessions_pedidos_register: register, sessions_pedidos_attach: attach };
 
 module.exports = { HANDLERS, callerOf, PedidoError };

@@ -8,7 +8,7 @@ const os = require('os');
 const path = require('path');
 
 const MARK = 'maestria.sessions:pedidos';
-const TEXT = '[pedidos] If William wrote this message (not your manager), register it first with pedidos_register; a correction passes updates: <id>.';
+const TEXT = '[pedidos] If William wrote this message (not your manager), register it first with sessions_pedidos_register; a correction passes updates: <id>.';
 const COMMAND = `[ -n "$MAESTRIA_APP_ID" ] && [ "$CLAUDE_CODE_ENTRYPOINT" = cli ] && echo '${TEXT}' || true # ${MARK}`;
 
 /** The user's Claude Code settings, under CLAUDE_CONFIG_DIR when Claude Code is told to use another folder. */
