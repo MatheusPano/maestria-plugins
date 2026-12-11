@@ -32,6 +32,7 @@ const { PedidoSync, wiboorTasks } = require('./lib/pedido-sync');
 const reminder = require('./lib/reminder');
 const { PedidoWatch } = require('./lib/pedido-watch');
 const { judge } = require('./lib/pedido-judge');
+const guide = require('./lib/guide');
 
 const MANAGER_BRIEF = [
   'Você é um gerente de sessões na Maestria. Divida o trabalho e delegue: abra uma sessão por frente com sessions_open',
@@ -538,7 +539,9 @@ async function createManager(context = {}) {
   if (!name) return;
   const key = state.links.add({ tabId: null, name, manager: true });
   const node = state.links.nodes[key];
-  const params = { cwd, label: tinted(name, node.color, true), prompt: MANAGER_BRIEF };
+  const index = guide.text();
+  node.guided = Boolean(index);
+  const params = { cwd, label: tinted(name, node.color, true), prompt: index ? `${MANAGER_BRIEF}\n\n${index}` : MANAGER_BRIEF };
   try {
     const wanted = String(setting('managerModel', 'sonnet') || '').trim();
     const { tabId, model } = await modelOf.openClaude(request, params, wanted);
@@ -576,6 +579,7 @@ const ctx = ({ tabId, cwd }) => ({
   report: { close: endTab, undo: (h) => state.reporter.undo(h), summary: summaryOf },
   sent: state.sent,
   save,
+  guide: () => guide.text(),
   pedidos: state.pedidos,
   sync: state.pedidoSync,
   log: (...a) => mx.log(...a),
@@ -641,7 +645,7 @@ function startReports() {
 
 const PEDIDO_SETTLE_MS = 60 * 1000;
 
-/** Opens the pedidos (dataDir/pedidos.json), their Wiboor tasks and facts, and puts the UserPromptSubmit reminder in place. */
+/** Opens the pedidos (dataDir/pedidos.json), their Wiboor tasks and facts, and puts the UserPromptSubmit reminder and the manager's guide hook in place. */
 function startPedidos() {
   const dir = path.dirname(state.file);
   const log = (...a) => mx.log(...a);
@@ -666,6 +670,17 @@ function startPedidos() {
     if (how !== 'present') mx.log(`pedidos: reminder hook ${how} in ${reminder.settingsPath()}`);
   } catch (e) {
     mx.log('pedidos: reminder hook not installed:', e.message);
+  }
+  try {
+    const how = reminder.installHook(reminder.settingsPath(), {
+      event: 'SessionStart',
+      matcher: guide.MATCHER,
+      command: guide.command(state.file),
+      mark: guide.MARK,
+    });
+    if (how !== 'present') mx.log(`guide: SessionStart hook ${how} in ${reminder.settingsPath()}`);
+  } catch (e) {
+    mx.log('guide: SessionStart hook not installed:', e.message);
   }
   setInterval(() => state.pedidoSync.settle().catch((e) => mx.log('pedidos:', e.message)), PEDIDO_SETTLE_MS).unref();
 }

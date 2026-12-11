@@ -141,6 +141,8 @@ test('novo gerente em outra pasta: pede o caminho até ser uma pasta, aceita ~, 
     const open = mine.find(([m]) => m === 'session.openClaude')[1];
     assert.equal(open.cwd, sub);
     assert.match(open.label, /^\S \[G\] meu gerente$/u);
+    assert.ok(open.prompt.startsWith('Você é um gerente'));
+    assert.ok(open.prompt.endsWith(require('../lib/guide').text()), 'the brief ends with the guide index');
     assert.equal(mine.filter(([m]) => m === 'window.input').length, 3);
     const shown = mine.filter(([m]) => m === 'view.open' || m === 'view.update').pop()[1].data;
     assert.equal(shown.name, 'meu gerente');
@@ -152,6 +154,14 @@ test('novo gerente em outra pasta: pede o caminho até ser uma pasta, aceita ~, 
     );
     fs.rmSync(sub, { recursive: true, force: true });
   }
+});
+
+test('at start, the plugin puts the guide hook on SessionStart (resume|compact), pointing at its links file', async () => {
+  const { dataDir } = await fresh();
+  const settings = JSON.parse(fs.readFileSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'settings.json'), 'utf8'));
+  const [group] = settings.hooks.SessionStart;
+  assert.equal(group.matcher, 'resume|compact');
+  assert.ok(group.hooks[0].command.includes(path.join(dataDir, 'links.json')));
 });
 
 test('a new manager starts on the configured model: /model first, then the brief', async () => {

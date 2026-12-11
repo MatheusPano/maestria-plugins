@@ -133,6 +133,7 @@ class Links {
         if (bySession.has(n.sessionId) || owned.has(s.sessionId)) s = null;
         else {
           n.sessionId = s.sessionId;
+          delete n.guided;
           owned.add(s.sessionId);
           changed = true;
         }

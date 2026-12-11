@@ -1,6 +1,6 @@
 'use strict';
-// The reminder to register pedidos (ADR-0010): a command hook on UserPromptSubmit in the user's Claude Code settings,
-// since the hooks Maestria injects are http hooks whose answer the plugins never write. It prints only in an interactive
+// The command hooks the plugin keeps in the user's Claude Code settings (ADR-0010), such as the reminder to register
+// pedidos on UserPromptSubmit, since the hooks Maestria injects are http hooks whose answer the plugins never write. It prints only in an interactive
 // claude inside Maestria: a `claude -p` a plugin runs inherits MAESTRIA_APP_ID too, but not the cli entrypoint.
 
 const fs = require('fs');
@@ -31,13 +31,14 @@ const modeOf = (file) => {
   }
 };
 
-const ours = (h) => h && typeof h.command === 'string' && h.command.includes(MARK);
+const marked = (mark) => (h) => h && typeof h.command === 'string' && h.command.includes(mark);
 
 /**
- * Puts the reminder hook in [file] once, or rewrites an older version of it, keeping every other setting.
- * Resolves 'installed', 'updated', 'present' or 'unreadable' (a settings file that is not JSON is never touched).
+ * Puts the command hook marked [mark] on [event] (with [matcher], if any) in [file] once, or rewrites an older version
+ * of it, keeping every other setting. Resolves 'installed', 'updated', 'present' or 'unreadable' (a settings file that
+ * is not JSON is never touched).
  */
-function install(file = settingsPath()) {
+function installHook(file, { event, command, mark, matcher }) {
   let settings = {};
   try {
     settings = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -46,11 +47,16 @@ function install(file = settingsPath()) {
   }
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return 'unreadable';
   const hooks = settings.hooks && typeof settings.hooks === 'object' ? settings.hooks : (settings.hooks = {});
-  const groups = Array.isArray(hooks.UserPromptSubmit) ? hooks.UserPromptSubmit : (hooks.UserPromptSubmit = []);
-  const hook = groups.flatMap((g) => (g && Array.isArray(g.hooks) ? g.hooks : [])).find(ours);
-  if (hook && hook.command === COMMAND) return 'present';
-  if (hook) hook.command = COMMAND;
-  else groups.push({ hooks: [{ type: 'command', command: COMMAND, timeout: 5 }] });
+  const groups = Array.isArray(hooks[event]) ? hooks[event] : (hooks[event] = []);
+  const ours = marked(mark);
+  const group = groups.find((g) => g && Array.isArray(g.hooks) && g.hooks.some(ours));
+  const hook = group && group.hooks.find(ours);
+  if (hook && hook.command === command && group.matcher === matcher) return 'present';
+  if (hook) {
+    hook.command = command;
+    if (matcher) group.matcher = matcher;
+    else delete group.matcher;
+  } else groups.push({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, timeout: 5 }] });
   const real = realOf(file);
   fs.mkdirSync(path.dirname(real), { recursive: true });
   const tmp = `${real}.maestria-tmp`;
@@ -60,4 +66,7 @@ function install(file = settingsPath()) {
   return hook ? 'updated' : 'installed';
 }
 
-module.exports = { install, settingsPath, COMMAND, TEXT, MARK };
+/** The pedidos reminder on UserPromptSubmit. */
+const install = (file = settingsPath()) => installHook(file, { event: 'UserPromptSubmit', command: COMMAND, mark: MARK });
+
+module.exports = { install, installHook, settingsPath, COMMAND, TEXT, MARK };
