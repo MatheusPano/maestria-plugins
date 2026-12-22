@@ -75,11 +75,33 @@ test('rodando: the tab works, the hooks still hold the turn, or something runs i
   assert.deepEqual([work.col, work.line, work.since], ['running', 'npm test', NOW - 60000]);
   assert.equal(stateOf(tab({ status: 'idle' }), rec({ busy: true, lastEventAt: NOW - 10000 }), NOW).col, 'running', 'Esc grace');
   assert.equal(stateOf(tab({ status: 'idle' }), rec({ busy: true, lastEventAt: NOW - 60000 }), NOW).col, 'you', 'past the grace');
-  const shell = stateOf(tab({ backgroundCommands: true }), rec({ lastEventAt: NOW - 5 * 60000 }), NOW);
-  assert.deepEqual([shell.col, shell.line], ['running', 'esperando shell']);
-  assert.equal(stateOf(tab({ backgroundCommands: true }), rec({ lastEventAt: NOW - 2 * HOUR }), NOW).col, 'you', 'a quiet shell alone may be a server');
+  const fresh = rec({ lastEventAt: NOW - 5 * 60000, stopAt: 0 });
+  const shell = stateOf(tab({ backgroundCommands: true }), fresh, NOW);
+  assert.deepEqual([shell.col, shell.line], ['running', 'esperando shell'], 'no turn of its own ended yet');
+});
+
+test('a turn that ended needs you even with background work still counted: the question first, then the plain end', () => {
+  const recent = { lastEventAt: NOW - 5 * 60000, stopAt: NOW - 5 * 60000 };
+  const asks = stateOf(tab({ backgroundAgents: 1 }), rec({ ...recent, reply: 'Conferi os 21.\n\nPosso encerrar a consulta no MySQL?' }), NOW);
+  assert.deepEqual([asks.col, asks.code, asks.red, asks.line], ['you', 'question', true, 'Posso encerrar a consulta no MySQL?']);
+  const idle = stateOf(tab({ backgroundAgents: 1, backgroundCommands: true }), rec({ ...recent, reply: 'Lancei a suíte.' }), NOW);
+  assert.deepEqual([idle.col, idle.code, idle.red], ['you', 'turn', false]);
+  assert.equal(stateOf(tab({ backgroundAgents: 1 }), rec({ ...recent, error: { text: 'x', at: NOW } }), NOW).code, 'error');
+  assert.equal(stateOf(tab({ status: 'working', backgroundAgents: 1 }), rec({ ...recent, busy: true }), NOW).col, 'running', 'its own turn is on');
+  const esc = rec({ reply: 'Posso seguir?', stopAt: NOW - HOUR, promptAt: NOW - 5 * 60000, turnAt: NOW - 5 * 60000, lastEventAt: NOW - 1000, busy: true });
+  assert.deepEqual([stateOf(tab({ backgroundAgents: 1 }), esc, NOW).line], ['esperando 1 agente'], 'an answered question does not come back after Esc');
+  assert.equal(stateOf(tab(), esc, NOW).col, 'you', "a subagent's hook does not stretch the Esc grace");
+  const open = rec({ prs: [pr(1, 'OPEN', { own: true })], lastEventAt: NOW - 2 * HOUR, stopAt: NOW - 2 * HOUR });
+  assert.equal(stateOf(tab({ backgroundAgents: 1 }), open, NOW).code, 'silent', 'a stuck agent beats an open PR');
   const stuck = stateOf(tab({ backgroundAgents: 2 }), rec({ lastEventAt: NOW - 2 * HOUR }), NOW);
   assert.deepEqual([stuck.col, stuck.code, stuck.red], ['you', 'silent', true]);
+});
+
+test('a proof waits for the background work: it is not done while an agent still runs', () => {
+  const merged = { prs: [pr(1, 'MERGED', { own: true, mergedAt: START + HOUR })], lastEventAt: NOW - 60000 };
+  const waits = stateOf(tab({ backgroundAgents: 1 }), rec(merged), NOW);
+  assert.deepEqual([waits.col, waits.line], ['running', 'esperando 1 agente']);
+  assert.equal(stateOf(tab(), rec(merged), NOW).col, 'done');
 });
 
 test('needsYouOf finds the question past the list of options, and ignores a "não preciso"', () => {

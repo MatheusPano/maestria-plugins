@@ -60,6 +60,17 @@ test('the card: what you asked, the state in one line, and the small facts', () 
   assert.equal(panel(links, sessions, store, { writing: { running: true } }, NOW).cols[1].cards[0].showInput, true);
 });
 
+test('a turn that ended with a question keeps its agent chip in "precisa de você"', () => {
+  const { links, sessions, store } = cases();
+  sessions.find((s) => s.id === 'question').backgroundAgents = 1;
+  const [you, running] = panel(links, sessions, store, {}, NOW).cols;
+  assert.deepEqual(titles(running), ['running']);
+  const card = you.cards.find((c) => c.title === 'question');
+  assert.deepEqual([card.line, card.chips[0].label], ['Qual você prefere, CSV ou JSON?', '1 agente']);
+  sessions.find((s) => s.id === 'g').backgroundAgents = 1;
+  assert.ok(titles(panel(links, sessions, store, {}, NOW).cols[0]).includes('tarefas'), 'a manager with an agent running stays on the board');
+});
+
 test('feito: an open done goes to its tab, a closed one resumes; an earlier day shows its dones, with the way back', () => {
   const { links, sessions, store } = cases();
   const done = panel(links, sessions, store, {}, NOW).cols[2];

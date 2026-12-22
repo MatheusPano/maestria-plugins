@@ -54,6 +54,24 @@ test('what you typed is "asked"; a prompt the manager or the plugin typed only f
   );
 });
 
+test("a subagent's hooks neither open nor close the session's own turn", () => {
+  const store = make();
+  store.hook('Stop', { session_id: 's1', last_assistant_message: 'Posso seguir?' }, tab());
+  store.hook('PreToolUse', { session_id: 's1', agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'ls' } }, tab());
+  store.hook('PostToolUse', { session_id: 's1', agent_id: 'a1', tool_name: 'SubagentHandback' }, tab());
+  assert.equal(store.get('s1').busy, false);
+  assert.equal(store.working('s1'), true, 'the agent is lost with a reboot: it asks to continue');
+  store.hook('SubagentStop', { session_id: 's1', agent_id: 'a1' }, tab());
+  store.hook('PostToolUse', { session_id: 's1', agent_id: 'a1', tool_name: 'SubagentHandback' }, tab());
+  assert.equal(store.working('s1'), false);
+  store.hook('PreToolUse', { session_id: 's1', agent_id: 'killed', tool_name: 'Bash' }, tab());
+  store.hook('Stop', { session_id: 's1', background_tasks: [{ id: 'a2', type: 'subagent', status: 'running' }] }, tab());
+  assert.deepEqual(store.get('s1').agents, ['a2']);
+  store.hook('UserPromptSubmit', { session_id: 's1', prompt: 'segue' }, tab());
+  store.hook('PostToolUseFailure', { session_id: 's1', agent_id: 'a1', is_interrupt: true }, tab());
+  assert.equal(store.get('s1').busy, true);
+});
+
 test('a PR it created and a task it started are its own; the task in the title does not replace the started one', () => {
   const store = make();
   store.hook(

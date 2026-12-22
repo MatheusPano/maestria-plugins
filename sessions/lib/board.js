@@ -50,8 +50,8 @@ function look(links, sessions, store, now = Date.now()) {
   return out;
 }
 
-/** A manager is on the board only when it works or asks you something: its idle tab lives in the header. */
-const onBoard = (e) => !e.manager || e.st.col === 'running' || (e.st.col === 'you' && e.st.red);
+/** A manager is on the board only when it works, has background work or asks you something: its idle tab lives in the header. */
+const onBoard = (e) => !e.manager || e.st.col === 'running' || behindOf(e.s) || (e.st.col === 'you' && e.st.red);
 
 const TONE = { you: 'yellow', running: 'accent', done: 'green' };
 const toneOf = (st) => (st.col === 'you' && st.red ? 'red' : TONE[st.col]);
