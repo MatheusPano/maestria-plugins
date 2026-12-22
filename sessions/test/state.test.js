@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { summaryOf } = require('../lib/state');
 const { stateOf, proofOf, needsYouOf } = require('../lib/state');
 
 const NOW = Date.parse('2026-12-14T15:00:00');
@@ -102,4 +103,19 @@ test('a question, an error or an interruption after a done beats the done', () =
     'done',
     'the question came before the done',
   );
+});
+
+test('the summary: the opening of the reply without its marks, and the open end it names further down', () => {
+  const reply =
+    '## Feito\n\nMergeei os [dois PRs](https://x.y/1) e **fechei** a task.\n\n- ' +
+    'Detalhe do que mudou. '.repeat(10) +
+    '\n- Não conferi o deploy em produção.';
+  const s = summaryOf(reply);
+  assert.ok(s.lead.startsWith('Feito Mergeei os dois PRs e fechei a task. Detalhe'));
+  assert.equal(s.left, 'Não conferi o deploy em produção.');
+  assert.deepEqual(summaryOf('Tudo pronto. Não testei no mobile.'), { lead: 'Tudo pronto. Não testei no mobile.', left: '' }, 'not twice');
+  assert.equal(summaryOf('Pronto. ' + 'x '.repeat(100) + "\nI didn't check the deploy.").left, "I didn't check the deploy.");
+  for (const fine of ['Sem pendências.', 'Não falta nada.', 'Nada ficou pendente.', 'O deploy não deu erro.', 'Nothing is pending.'])
+    assert.equal(summaryOf(`Pronto. ${'x '.repeat(100)}\n${fine}\nFalta a chave.`).left, 'Falta a chave.', fine);
+  assert.deepEqual(summaryOf(''), { lead: '', left: '' });
 });

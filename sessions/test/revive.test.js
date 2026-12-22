@@ -124,7 +124,7 @@ test('a conversation cut mid-turn needs you with "continuar"; a clean restored o
   const r = new Revival({ request: async () => ({}), list: async () => [], midTurn: (s) => s.sessionId === 'busy' });
   const fresh = () => [parked('busy', { hibernated: false, status: 'idle' }), parked('calm', { hibernated: false, status: 'idle' })];
   const sessions = r.mark(fresh());
-  const cols = panel(links, sessions, { ...store, doneOn: () => [], daysBefore: () => [] }, {}, BOOT + MIN).cols;
+  const cols = panel(links, sessions, { ...store, doneOn: () => [], unseen: () => [], daysBefore: () => [] }, {}, BOOT + MIN).cols;
   const you = cols.find((c) => c.id === 'you').cards;
   const busy = you.find((c) => c.title === 'busy');
   assert.match(busy.line, /continuar\?$/);
@@ -134,7 +134,7 @@ test('a conversation cut mid-turn needs you with "continuar"; a clean restored o
   const after = panel(
     links,
     r.mark(fresh()),
-    { ...store, get: (sid) => ({ ...store.get(sid), busy: false }), doneOn: () => [], daysBefore: () => [] },
+    { ...store, get: (sid) => ({ ...store.get(sid), busy: false }), doneOn: () => [], unseen: () => [], daysBefore: () => [] },
     {},
     BOOT + MIN,
   );

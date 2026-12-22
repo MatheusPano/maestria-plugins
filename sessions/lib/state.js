@@ -62,6 +62,25 @@ function needsYouOf(text) {
   return '';
 }
 
+const SUMMARY_LEAD = 150;
+const SUMMARY_LEFT = 90;
+/** A sentence that says what was left open, unchecked or out, in Portuguese or English. */
+const LEFT_OPEN =
+  /(?<![\p{L}])(?:pend[êe]n\p{L}*|falt(?:a|am|ou|aram|ando)|n[ãa]o (?:conferi|verifiquei|testei|rodei)|ficou (?:de fora|sem)|pending|remaining|unexplained|still (?:needs?|open|missing)|(?:did|have|has|could)n['’]t|not (?:checked|verified|tested|merged|deployed))(?![\p{L}])/iu;
+
+/** The same words saying that nothing is open. */
+const NOTHING_OPEN =
+  /(?<![\p{L}])(?:sem|nenhum\p{L}*|nada|n[ãa]o|zero|no|nothing|none|without)(?: \p{L}+){0,2} (?:pend[êe]n\p{L}*|falt\p{L}+|pending|remaining|unexplained)(?![\p{L}])/iu;
+
+/** How a session ended, from its last reply: { lead: its opening, left: the first later sentence naming an open end, or '' }. */
+function summaryOf(reply) {
+  const rows = rowsOf(String(reply || '').replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, '$1')).map((r) => r.replace(ITEM, '').trim());
+  const lead = cut(rows.join(' '), SUMMARY_LEAD);
+  const shown = lead.replace(/…$/, '');
+  const left = rows.flatMap((r) => r.split(/(?<=[.!?])\s+/)).find((x) => LEFT_OPEN.test(x) && !NOTHING_OPEN.test(x) && !shown.includes(oneLine(x)));
+  return { lead, left: left ? cut(left, SUMMARY_LEFT) : '' };
+}
+
 /** Background agents still running with the session's own turn stopped. */
 const agentsOf = (s) => (s && !s.hibernated && !PROMPT.has(s.status) && Number(s.backgroundAgents)) || 0;
 /** A Bash tool command still alive (run_in_background). */
@@ -176,6 +195,7 @@ module.exports = {
   cut,
   lastAsk,
   needsYouOf,
+  summaryOf,
   agentsOf,
   commandsOf,
   behindOf,

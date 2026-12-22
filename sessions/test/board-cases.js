@@ -42,6 +42,10 @@ function storeOf(records) {
         .flatMap((r) => [...r.past.map((x) => ({ record: r, done: x, current: false })), ...(r.done ? [{ record: r, done: r.done, current: true }] : [])])
         .filter((x) => day(x.done.at) === d)
         .sort((a, b) => b.done.at - a.done.at),
+    unseen: () =>
+      Object.values(all)
+        .filter((r) => r.done && !r.done.seen)
+        .map((r) => ({ record: r, done: r.done, current: true })),
     daysBefore: (d) =>
       [...new Set(Object.values(all).flatMap((r) => [...r.past, ...(r.done ? [r.done] : [])].map((x) => day(x.at))))]
         .filter((x) => x < d)
@@ -93,9 +97,25 @@ function cases() {
       prs: [pr(58, 'MERGED', { mergedAt: START + HOUR })],
       task: { number: 'TASK#1', state: 'FINISHED', finishedAt: START - 30 * 24 * HOUR },
     }),
-    rec('mine', { asked: 'limpa os logs', done: { at: NOW - 2 * HOUR, by: 'you', text: 'marcado por você' } }),
+    rec('mine', { asked: 'limpa os logs', done: { at: NOW - 2 * HOUR, by: 'you', text: 'marcado por você', seen: NOW - 2 * HOUR } }),
     rec('loose', { reply: 'Ok.' }),
-    rec('closed', { name: 'fechada', asked: 'faz X', done: { at: NOW - 3 * HOUR, by: 'fact', text: 'PR #57 mergeado', key: 'pr:x' }, prs: [pr(57, 'MERGED')] }),
+    rec('closed', {
+      name: 'fechada',
+      asked: 'faz X',
+      reply:
+        'Fiz o merge do PR e o deploy subiu. ' +
+        'Os pods novos responderam ao teste de fumaça sem erro. '.repeat(3) +
+        '\n\n- Falta cadastrar a chave em produção.',
+      done: { at: NOW - 3 * HOUR, by: 'fact', text: 'PR #57 mergeado', key: 'pr:x' },
+      prs: [pr(57, 'MERGED')],
+    }),
+    rec('missed', {
+      name: 'não vista',
+      reply: 'O custo real é R$ 40 por TB.',
+      task: { number: 'TASK#98164', state: 'FINISHED' },
+      done: { at: NOW - 24 * HOUR, by: 'fact', text: 'TASK#98164 finalizada', key: 'task:TASK#98164' },
+    }),
+    rec('read', { name: 'já vista', done: { at: NOW - 25 * HOUR, by: 'fact', text: 'TASK#6 finalizada', seen: NOW - 20 * HOUR } }),
     rec('yesterday', { name: 'ontem', past: [{ at: NOW - 26 * HOUR, by: 'fact', text: 'TASK#5 finalizada' }] }),
   ];
   return { links, g, sessions, store: storeOf(records), records, NOW, LONG };

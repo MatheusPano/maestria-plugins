@@ -174,6 +174,64 @@ test('conversations unseen for two weeks without a recent done are forgotten', (
   assert.deepEqual(Object.keys(store.records).sort(), ['s2', 's3']);
 });
 
+test('a done is unseen until he sees it, across restarts and past the two weeks', () => {
+  const now = clock();
+  const d = dir();
+  const store = make({ now, dir: d });
+  store.see([tab(), tab({ id: 't2', sessionId: 's2' })]);
+  store.markDone('s1', { by: 'fact', text: 'TASK#7 finalizada', key: 'task:TASK#7' });
+  store.markDone('s2', { by: 'you', text: 'marcado por você' });
+  now.add(30 * 24 * 3600 * 1000);
+  assert.equal(store.prune(), 1);
+  store.flush();
+  const again = make({ now, dir: d });
+  assert.deepEqual(
+    again.unseen().map((x) => x.record.sessionId),
+    ['s1'],
+    'his own click is seen already',
+  );
+  assert.deepEqual([again.markSeen('s1'), again.markSeen('s1'), again.unseen()], [true, false, []]);
+});
+
+test('a v1 file did not track what he saw: only the last day with a done comes back as unseen', () => {
+  const d = dir();
+  const done = (days) => ({ at: T0 - days * 24 * 3600 * 1000, by: 'fact', text: 'x' });
+  const records = Object.fromEntries([0, 3, 4].map((n) => [`d${n}`, { sessionId: `d${n}`, past: [], done: done(n) }]));
+  fs.writeFileSync(path.join(d, 'sessions.json'), JSON.stringify({ v: 1, records }));
+  const store = make({ dir: d });
+  const ids = () => store.unseen().map((x) => x.record.sessionId);
+  assert.deepEqual(ids(), ['d0', 'd3']);
+});
+
+test('a new reply on a done he saw, with no prompt from anyone, is news again', () => {
+  const store = make();
+  const stop = (text) => store.hook('Stop', { session_id: 's1', last_assistant_message: text }, tab());
+  stop('Fiz.');
+  store.markDone('s1', { by: 'fact', text: 'x' });
+  store.markSeen('s1');
+  stop('Fiz.');
+  assert.equal(store.unseen().length, 0);
+  store.hook('UserPromptSubmit', { session_id: 's1', prompt: '<task-notification>shell</task-notification>' }, tab());
+  stop('O deploy falhou no fim.');
+  assert.equal(store.unseen().length, 1);
+});
+
+test('a very long reply keeps how it opens and how it ends', () => {
+  const store = make();
+  store.hook('Stop', { session_id: 's1', last_assistant_message: `Abre. ${'x'.repeat(20000)} Fecha.` }, tab());
+  const { reply } = store.get('s1');
+  assert.ok(reply.startsWith('Abre.') && reply.includes('[…]') && reply.endsWith('Fecha.') && reply.length < 12100);
+});
+
+test('a reopened done keeps the reply it ended with', () => {
+  const store = make();
+  store.hook('Stop', { session_id: 's1', last_assistant_message: 'Fiz o export.' }, tab());
+  store.markDone('s1', { by: 'you', text: 'x' });
+  store.hook('UserPromptSubmit', { session_id: 's1', prompt: 'agora o import' }, tab());
+  store.hook('Stop', { session_id: 's1', last_assistant_message: 'Fiz o import.' }, tab());
+  assert.equal(store.get('s1').past[0].reply, 'Fiz o export.');
+});
+
 test('a reopen sets aside every proof it held, and the reopened done leaves that day', () => {
   const now = clock();
   const store = make({ now });

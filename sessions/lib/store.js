@@ -12,7 +12,8 @@ const SAVE_MS = 500;
 const FACTS_MS = 60 * 1000;
 const IMAGES = 12;
 const PAST = 20;
-const REPLY_CHARS = 4000;
+const REPLY_HEAD = 8000;
+const REPLY_TAIL = 4000;
 const TEXT_CHARS = 300;
 
 /** Prompts Claude Code writes itself (a background task ending, an agent message): nobody asked them. */
@@ -89,6 +90,9 @@ function imagesOf(p) {
   return [...new Set([...text.matchAll(IMAGE_PATHS)].map((m) => m[1]))];
 }
 
+/** A reply to keep: a very long one loses its middle, never how it opens or ends. */
+const clip = (text) => (text.length > REPLY_HEAD + REPLY_TAIL ? `${text.slice(0, REPLY_HEAD)}\n\n[…]\n\n${text.slice(-REPLY_TAIL)}` : text);
+
 const blank = (sessionId, start) => ({
   sessionId,
   start,
@@ -132,6 +136,7 @@ class Store {
     try {
       const j = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       this.records = j && j.records && typeof j.records === 'object' ? j.records : {};
+      if (!(j && j.v >= 2)) this.upgrade();
       return;
     } catch (e) {
       if (e.code !== 'ENOENT') this.log('sessions.json unreadable, starting empty:', e.message);
@@ -171,6 +176,17 @@ class Store {
     return Object.keys(this.records).length > 0;
   }
 
+  /** Once, from a v1 file: it did not track what was seen, so the dones before the last day with one count as seen; and it cut the start of a long reply. */
+  upgrade() {
+    for (const r of Object.values(this.records)) {
+      const whole = r.done && (r.reply || '').length >= REPLY_TAIL && this.readReply(r.sessionId, r.cwd);
+      if (whole && whole.text) r.reply = clip(whole.text);
+    }
+    const last = this.daysBefore(dayOf(this.now()))[0] || '';
+    for (const r of Object.values(this.records)) if (r.done && (r.done.by === 'you' || dayOf(r.done.at) < last)) r.done.seen = this.now();
+    this.save();
+  }
+
   save() {
     if (this.timer) return;
     this.timer = setTimeout(() => this.flush(), SAVE_MS);
@@ -183,7 +199,7 @@ class Store {
     const tmp = `${this.file}.tmp`;
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(tmp, JSON.stringify({ v: 1, records: this.records }));
+      fs.writeFileSync(tmp, JSON.stringify({ v: 2, records: this.records }));
       fs.renameSync(tmp, this.file);
     } catch (e) {
       this.log('sessions.json not saved:', e.message);
@@ -255,7 +271,9 @@ class Store {
       const read = this.readReply(sessionId, r.cwd);
       const text = p.last_assistant_message || (read && read.text) || '';
       if (text) {
-        r.reply = String(text).slice(-REPLY_CHARS);
+        const reply = clip(String(text));
+        if (r.done && reply !== r.reply) delete r.done.seen;
+        r.reply = reply;
         r.replyAt = now;
       }
       this.addPrs(r, urlsIn(text), false);
@@ -315,11 +333,21 @@ class Store {
     return changed;
   }
 
-  /** Done: by 'fact' (with the proof's [key], so a reopen can set it aside) or by 'you'. */
+  /** Done: by 'fact' (with the proof's [key], so a reopen can set it aside) or by 'you', which is already seen. */
   markDone(sessionId, { by, text, key = null }) {
     const r = this.records[sessionId];
     if (!r || r.done) return false;
-    r.done = { at: this.now(), by, text, ...(key ? { key } : {}) };
+    const at = this.now();
+    r.done = { at, by, text, ...(key ? { key } : {}), ...(by === 'you' ? { seen: at } : {}) };
+    this.save();
+    return true;
+  }
+
+  /** William saw how the conversation ended. True when it was news. */
+  markSeen(sessionId) {
+    const r = this.records[sessionId];
+    if (!r || !r.done || r.done.seen) return false;
+    r.done.seen = this.now();
     this.save();
     return true;
   }
@@ -328,7 +356,7 @@ class Store {
   reopen(sessionId) {
     const r = this.records[sessionId];
     if (!r || !r.done) return false;
-    r.past = [...r.past, { ...r.done, reopenedAt: this.now() }].slice(-PAST);
+    r.past = [...r.past, { ...r.done, reply: r.reply, reopenedAt: this.now() }].slice(-PAST);
     for (const key of [r.done.key, ...proofsOf(r).map((p) => p.key)]) if (key && !r.ignore.includes(key)) r.ignore.push(key);
     r.done = null;
     this.save();
@@ -342,6 +370,14 @@ class Store {
       for (const d of [...r.past, ...(r.done ? [r.done] : [])])
         if (dayOf(d.at) === day && !(d.reopenedAt && dayOf(d.reopenedAt) === day)) out.push({ record: r, done: d, current: d === r.done });
     return out.sort((a, b) => b.done.at - a.done.at);
+  }
+
+  /** The dones of any day William has not seen yet, newest first. */
+  unseen() {
+    return Object.values(this.records)
+      .filter((r) => r.done && !r.done.seen)
+      .map((r) => ({ record: r, done: r.done, current: true }))
+      .sort((a, b) => b.done.at - a.done.at);
   }
 
   /** The days before [day] with a done, newest first. */
@@ -400,13 +436,13 @@ class Store {
     }
   }
 
-  /** Forgets the conversations unseen for two weeks that have no done in that time. */
+  /** Forgets the conversations unseen for two weeks that have no done in that time; an unseen done stays. */
   prune(live = new Set()) {
     const old = this.now() - KEEP_MS;
     let gone = 0;
     for (const [id, r] of Object.entries(this.records)) {
       const lastDone = Math.max(0, ...[...r.past, ...(r.done ? [r.done] : [])].map((d) => d.at));
-      if (!live.has(id) && r.seenAt < old && lastDone < old) {
+      if (!live.has(id) && !(r.done && !r.done.seen) && r.seenAt < old && lastDone < old) {
         delete this.records[id];
         gone++;
       }

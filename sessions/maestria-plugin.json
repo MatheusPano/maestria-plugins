@@ -1,8 +1,8 @@
 {
   "id": "maestria.sessions",
   "name": "Sessions",
-  "version": "4.0.1",
-  "description": "Um gerenciador das sessões do Claude Code na Maestria. Um painel só, com três colunas fixas: precisa de você, rodando e feito hoje. A unidade é a sessão, guardada pelo id da conversa do Claude, que sobrevive a reinícios e reboots. O estado sai de fatos (hooks, abas, gh, Wiboor), nunca de um modelo, e feito só com prova: um PR da sessão mergeado ou a task que ela iniciou finalizada depois que ela começou, ou o seu clique. Cada cartão mostra o que você pediu, o estado numa linha, shell em segundo plano, imagens, PRs e task, e uma caixa para mandar mensagem. Gerentes abrem e conduzem sessões como ferramenta, e as sessões herdam a cor do gerente no nome da aba ([G] no gerente, [S] nas sessões dele).",
+  "version": "4.0.2",
+  "description": "Um gerenciador das sessões do Claude Code na Maestria. Um painel só, com três colunas fixas: precisa de você, rodando e feito (o de hoje e o que você ainda não viu, com o resumo de como ficou). A unidade é a sessão, guardada pelo id da conversa do Claude, que sobrevive a reinícios e reboots. O estado sai de fatos (hooks, abas, gh, Wiboor), nunca de um modelo, e feito só com prova: um PR da sessão mergeado ou a task que ela iniciou finalizada depois que ela começou, ou o seu clique. Cada cartão mostra o que você pediu, o estado numa linha, shell em segundo plano, imagens, PRs e task, e uma caixa para mandar mensagem. Gerentes abrem e conduzem sessões como ferramenta, e as sessões herdam a cor do gerente no nome da aba ([G] no gerente, [S] nas sessões dele).",
   "icon": "icons/sessions.svg",
   "author": "William",
   "maestria": 1,
@@ -129,7 +129,7 @@
       },
       {
         "name": "sessions_close",
-        "description": "Close the tab of a session in your tree (tabId, or tabIds for several). Refused while it is working or waiting on the user, and for your own tab. A session done with proof closes by itself when it is off screen.",
+        "description": "Close the tab of a session in your tree (tabId, or tabIds for several). Refused while it is working or waiting on the user, and for your own tab. A session done with proof closes by itself once the user has seen it and it is off screen.",
         "inputSchema": {
           "type": "object",
           "properties": {
