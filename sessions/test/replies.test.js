@@ -32,6 +32,21 @@ test('a resposta é a última mensagem do assistente, inteira, fora de subagente
   assert.deepEqual(r, { text: 'Primeira parte.\nSegunda parte, longa.', at: Date.parse('2026-11-09T10:00:10Z'), links: [] });
 });
 
+test('the last call of the turn, when auto mode blocked it, comes along; one it went past, or an older turn, does not', () => {
+  const at = '2026-12-22T14:07:40Z';
+  const call = (id) => line({ type: 'assistant', timestamp: at, message: { id, content: [{ type: 'tool_use', id, name: 'Bash', input: { command: id } }] } });
+  const result = (id, extra = {}) => line({ type: 'user', timestamp: at, message: { content: [{ type: 'tool_result', tool_use_id: id }] }, ...extra });
+  const denied = { toolDenialKind: 'automode-blocked', toolDenialAskedLater: true };
+  const blockedIn = (...lines) => replies(home(slug('/b'), 's', lines))('s', '/b').blocked;
+  const end = said('m', at, 'O que falta: mergear.');
+  const merge = { tool_name: 'Bash', tool_input: { command: 'merge' } };
+  assert.deepEqual(blockedIn(call('merge'), result('merge', denied), end), merge);
+  assert.deepEqual(blockedIn(call('status'), call('merge'), result('merge', denied), result('status'), end), merge, 'in parallel');
+  assert.equal(blockedIn(call('commit'), result('commit', denied), call('retry'), result('retry'), end), undefined);
+  assert.equal(blockedIn(call('rm'), result('rm', { toolDenialKind: 'permission-rule' }), end), undefined, 'a rule asks nothing');
+  assert.equal(blockedIn(call('merge'), result('merge', denied), line({ type: 'user', message: { content: 'deixa' } }), end), undefined);
+});
+
 test('acha o transcript fora da pasta da aba e devolve null sem sessão ou sem texto', () => {
   const h = home('-outra-pasta', 's2', [said('m', '2026-11-09T10:00:00Z', 'ok')]);
   const read = replies(h);

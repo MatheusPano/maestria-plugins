@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { bare } = require('./links');
-const { cut, oneLine, unwrap, proofsOf } = require('./state');
+const { cut, oneLine, unwrap, proofsOf, RESTING } = require('./state');
 
 const KEEP_MS = 14 * 24 * 3600 * 1000;
 const SAVE_MS = 500;
@@ -29,6 +29,10 @@ const IMAGE_PATHS = /(?:^|[\s'"=:(])(\/[^\s'"()]+\.(?:png|jpe?g|webp))\b/gi;
 const IMAGE_FILE = /\.(?:png|jpe?g|webp)$/i;
 
 const IN_TURN = new Set(['UserPromptSubmit', 'PreToolUse', 'PostToolUse']);
+/** gh failing on a PR this long is no hiccup: it cannot read it. */
+const UNREADABLE_MS = 15 * 60 * 1000;
+/** The "Run anyway?" of a blocked call is gone: answered, or its process ended. */
+const UNBLOCKS = new Set(['UserPromptSubmit', 'PreToolUse', 'SessionStart', 'SessionEnd']);
 /** SessionEnd reasons where the user ended the conversation; any other reason is the process dying. */
 const CLEAN_END = new Set(['clear', 'resume', 'logout', 'prompt_input_exit']);
 const turnEnded = (name, p) =>
@@ -117,6 +121,7 @@ const blank = (sessionId, start) => ({
   reply: '',
   replyAt: 0,
   lastTool: '',
+  blocked: '',
   error: null,
   prs: [],
   task: null,
@@ -274,6 +279,7 @@ class Store {
       r.stopAt = now;
       r.error = name === 'StopFailure' ? { text: cut(p.error || p.message || '', 160), at: now } : null;
       const read = this.readReply(sessionId, r.cwd);
+      r.blocked = name === 'Stop' && read && read.blocked ? toolLine(read.blocked) : '';
       const text = p.last_assistant_message || (read && read.text) || '';
       if (text) {
         const reply = clip(String(text));
@@ -306,6 +312,7 @@ class Store {
     if (p.agent_id) this.agent(r, name, p.agent_id);
     else {
       r.turnAt = now;
+      if (UNBLOCKS.has(name)) r.blocked = '';
       if (IN_TURN.has(name)) r.busy = true;
       if (turnEnded(name, p)) r.busy = false;
       if (name === 'Stop') r.agents = runningAgents(p);
@@ -328,6 +335,14 @@ class Store {
     return Boolean(r && (r.busy || (r.agents || []).length));
   }
 
+  /** [sessions] with `needsYou` and `blocked` (the call) on each idle tab that shows the "Run anyway?" of a blocked call. */
+  mark(sessions) {
+    return sessions.map((s) => {
+      const r = s.kind === 'claude' && !s.hibernated && !s.exited && this.get(s.sessionId);
+      return r && r.blocked && RESTING.has(s.status) ? { ...s, needsYou: true, blocked: r.blocked } : s;
+    });
+  }
+
   prompt(r, p, byUser) {
     const text = oneLine(unwrap(p.prompt));
     r.promptAt = this.now();
@@ -337,11 +352,11 @@ class Store {
     if (!text) return;
     if (!r.brief) r.brief = cut(text, TEXT_CHARS);
     if (byUser) r.asked = cut(text, TEXT_CHARS);
-    if (!FRAMED.test(p.prompt)) this.addPrs(r, urlsIn(p.prompt), true);
+    if (!FRAMED.test(p.prompt)) this.addPrs(r, urlsIn(p.prompt), true, true);
   }
 
-  /** Adds the PR [urls] to [r]; [own] marks them as its own. True when something changed. */
-  addPrs(r, urls, own) {
+  /** Adds the PR [urls] to [r]; [own] marks them as its own, [cited] as only named by a prompt. True when something changed. */
+  addPrs(r, urls, own, cited = false) {
     let changed = false;
     for (const url of urls || []) {
       const m = String(url).match(/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/);
@@ -349,9 +364,10 @@ class Store {
       const was = r.prs.find((x) => x.url === m[0]);
       if (was) {
         if (own && !was.own) changed = was.own = true;
+        if (own && !cited && was.cited) changed = delete was.cited;
         continue;
       }
-      r.prs.push({ url: m[0], state: null, ...(own ? { own: true } : {}) });
+      r.prs.push({ url: m[0], state: null, ...(own ? { own: true } : {}), ...(cited ? { cited: true } : {}) });
       changed = true;
     }
     return changed;
@@ -360,9 +376,18 @@ class Store {
   /** Done: by 'fact' (with the proof's [key], so a reopen can set it aside) or by 'you', which is already seen. */
   markDone(sessionId, { by, text, key = null }) {
     const r = this.records[sessionId];
-    if (!r || r.done) return false;
+    if (!r || (r.done && !(by === 'you' && r.done.by !== 'you'))) return false;
     const at = this.now();
     r.done = { at, by, text, ...(key ? { key } : {}), ...(by === 'you' ? { seen: at } : {}) };
+    this.save();
+    return true;
+  }
+
+  /** Takes back a done by fact that no longer holds; its proof counts again later. */
+  retract(sessionId) {
+    const r = this.records[sessionId];
+    if (!r || !r.done || r.done.by !== 'fact') return false;
+    r.done = null;
     this.save();
     return true;
   }
@@ -442,7 +467,13 @@ class Store {
     const before = JSON.stringify([r.prs, r.task]);
     asked.forEach((p, i) => {
       const f = prs[i];
-      if (!f) return;
+      if (!f) {
+        p.failedAt = p.failedAt || this.now();
+        p.unreadable = this.now() - p.failedAt > UNREADABLE_MS;
+        return;
+      }
+      delete p.failedAt;
+      delete p.unreadable;
       if (p.state === 'OPEN' || f.state === 'OPEN') p.wasOpen = true;
       Object.assign(p, { state: f.state, ci: f.ci }, f.head ? { head: f.head } : {}, f.mergedAt ? { mergedAt: f.mergedAt } : {});
     });

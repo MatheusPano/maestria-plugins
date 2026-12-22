@@ -285,7 +285,7 @@ async function close({ tabId: asked }, ctx) {
   if (!me || !key || !links.subtree(me).includes(key)) throw new ToolError(`A aba ${tabId} não está na sua árvore; só fecha quem você abriu ou ligou.`);
   const s = await liveTab(ctx, tabId);
   if (s.kind !== 'claude') throw new ToolError(`A aba ${tabId} não é uma sessão do claude.`);
-  if (!s.hibernated && !RESTING.has(s.status) && s.status !== 'ended') {
+  if (!s.hibernated && (s.needsYou || (!RESTING.has(s.status) && s.status !== 'ended'))) {
     throw new ToolError(`A sessão ${tabId} está ${s.statusLabel || s.status}; só fecha quando ela termina o turno e não está esperando o usuário.`);
   }
   if (behindOf(s)) throw new ToolError(`A sessão ${tabId} ainda está rodando em segundo plano (${behindText(s)}); espere terminar.`);

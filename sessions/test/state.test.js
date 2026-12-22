@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { summaryOf } = require('../lib/state');
+const { summaryOf, closable } = require('../lib/state');
 const { stateOf, proofOf, needsYouOf } = require('../lib/state');
 
 const NOW = Date.parse('2026-12-14T15:00:00');
@@ -102,6 +102,38 @@ test('a proof waits for the background work: it is not done while an agent still
   const waits = stateOf(tab({ backgroundAgents: 1 }), rec(merged), NOW);
   assert.deepEqual([waits.col, waits.line], ['running', 'esperando 1 agente']);
   assert.equal(stateOf(tab(), rec(merged), NOW).col, 'done');
+});
+
+test('a finished task is no proof while a PR of its own is not merged or closed, not even one already recorded', () => {
+  const task = { number: 'TASK#98229', state: 'FINISHED', finishedAt: START + HOUR, wasOpen: true };
+  const merged = pr(118, 'MERGED', { own: true, mergedAt: START + HOUR });
+  const withPr = (state, over = {}) => rec({ task, prs: [merged, pr(119, state, { own: true })], ...over });
+  const open = stateOf(tab(), withPr('OPEN'), NOW);
+  assert.deepEqual([open.col, open.line], ['you', 'PR #119 aberto: revisar e mergear']);
+  assert.equal(proofOf(withPr(null)), null, 'a PR just created, its state not read yet');
+  assert.ok(proofOf(rec({ task, prs: [pr(119, null, { own: true, unreadable: true })] })), 'a PR gh cannot read does not hold it back');
+  assert.equal(proofOf(withPr('CLOSED')).text, 'TASK#98229 finalizada');
+  assert.equal(proofOf(rec({ task, prs: [pr(7, 'OPEN')] })).text, 'TASK#98229 finalizada', 'a cited PR does not block');
+  const cited = (over) => proofOf(rec({ task, prs: [pr(80, 'OPEN', { own: true, cited: true, ...over })] }), 'feature/TASK#7');
+  assert.ok(cited({}), 'a PR it was asked to review');
+  assert.equal(cited({ head: 'feature/TASK#7' }), null);
+  const done = { at: NOW - 60000, by: 'fact', text: 'TASK#98229 finalizada', key: 'task:TASK#98229' };
+  assert.equal(stateOf(tab(), withPr('OPEN', { done }), NOW).code, 'pr');
+  assert.equal(stateOf(tab(), withPr('MERGED', { done }), NOW).col, 'done');
+  assert.equal(stateOf(tab(), withPr('OPEN', { done: { ...done, by: 'you' } }), NOW).col, 'done', 'his click stands');
+});
+
+test('a prompt waiting for you beats every proof: in the tab, or the "Run anyway?" of a call auto mode blocked', () => {
+  const done = { at: NOW - 60000, by: 'fact', text: 'TASK#7 finalizada', key: 'task:TASK#7' };
+  const task = { number: 'TASK#7', state: 'FINISHED', finishedAt: START + HOUR };
+  for (const over of [{ task }, { task, done }]) {
+    for (const status of ['waitingPermission', 'waitingAnswer']) assert.equal(stateOf(tab({ status }), rec(over), NOW).code, 'prompt');
+    const blocked = stateOf(tab({ needsYou: true, blocked: 'Merge PR 119' }), rec(over), NOW);
+    assert.deepEqual([blocked.col, blocked.code, blocked.red, blocked.line], ['you', 'prompt', true, 'rodar mesmo assim? Merge PR 119']);
+  }
+  const marked = tab({ needsYou: true, blocked: 'Merge PR 119' });
+  assert.equal(stateOf(marked, rec({ done: { ...done, by: 'you' } }), NOW).col, 'done', 'his click moves the card');
+  assert.equal(closable(marked), false, 'the prompt may still be in the tab');
 });
 
 test('needsYouOf finds the question past the list of options, and ignores a "não preciso"', () => {

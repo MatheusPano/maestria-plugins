@@ -40,7 +40,7 @@ async function awake(io, s, { timeout = limits.timeout, step = limits.step, sett
 /** Digita [text] em [s] e envia, acordando-a antes se ela hibernou. Recusa se ela estiver numa pergunta. */
 async function typeInto(io, s, text, opts) {
   const ready = await awake(io, s, opts);
-  if (PROMPT.has(ready.status)) throw new Error(`"${name(ready)}" está esperando você na aba: responda lá`);
+  if (ready.needsYou || PROMPT.has(ready.status)) throw new Error(`"${name(ready)}" está esperando você na aba: responda lá`);
   await io.request('terminal.sendText', { tabId: ready.id, text, submit: true });
   return ready;
 }

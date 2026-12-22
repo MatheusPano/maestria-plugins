@@ -59,6 +59,33 @@ function transcriptOf(projects, sessionId, cwd, found) {
   return hit;
 }
 
+/**
+ * The last call of the last turn, { tool_name, tool_input }, when auto mode blocked it, or null. Claude Code then asks
+ * "Run anyway?" after the turn, with no hook and the tab idle; `toolDenialAskedLater` on its result is the only sign.
+ */
+function blockedCallIn(lines) {
+  const askedLater = new Map();
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let j;
+    try {
+      j = JSON.parse(lines[i]);
+    } catch {
+      continue;
+    }
+    if (j.isSidechain || !j.message || (j.type !== 'user' && j.type !== 'assistant')) continue;
+    const content = Array.isArray(j.message.content) ? j.message.content : [];
+    if (j.type === 'user') {
+      const results = content.filter((c) => c && c.type === 'tool_result');
+      if (!results.length && !j.isMeta) return null;
+      for (const c of results) askedLater.set(c.tool_use_id, Boolean(j.toolDenialAskedLater));
+      continue;
+    }
+    const call = content.filter((c) => c && c.type === 'tool_use').pop();
+    if (call) return askedLater.get(call.id) ? { tool_name: call.name, tool_input: call.input } : null;
+  }
+  return null;
+}
+
 /** Texto e hora da última mensagem do assistente no fim do arquivo, fora de subagentes. */
 function lastReplyIn(file) {
   const fd = fs.openSync(file, 'r');
@@ -107,8 +134,10 @@ function lastReplyIn(file) {
   }
   const text = parts.join('\n').trim();
   const links = linksIn(entries, text);
-  if (!parts.length) return links.length ? { text: '', at: null, links } : null;
-  return { text: text.length > MAX ? `${text.slice(0, MAX)}…` : text, at, links };
+  const blocked = raw.includes('"toolDenialAskedLater":true') && blockedCallIn(lines);
+  const extra = blocked ? { blocked } : {};
+  if (!parts.length) return links.length || blocked ? { text: '', at: null, links, ...extra } : null;
+  return { text: text.length > MAX ? `${text.slice(0, MAX)}…` : text, at, links, ...extra };
 }
 
 /** Lê as respostas com cache por arquivo (tamanho + mtime), pra não reler a cada refresh. */
