@@ -181,16 +181,10 @@ widget Card = Padding(
                 ),
                 default: SizedBox(),
               },
-              Padding(
-                padding: [0.0, 5.0, 0.0, 0.0],
-                child: Row(
-                  children: [
-                    ToneDot(tone: args.c.tone, size: 6.0),
-                    SizedBox(width: 6.0),
-                    Expanded(child: Text(text: args.c.line, maxLines: 1, overflow: "ellipsis", style: { fontSize: 12.0, color: data.theme.fg })),
-                  ],
-                ),
-              ),
+              switch args.c.hasSummary {
+                true: Ending(c: args.c),
+                default: StateLine(c: args.c, size: 12.0, color: data.theme.fg),
+              },
               switch args.c.hasChips {
                 true: Padding(
                   padding: [0.0, 7.0, 0.0, 0.0],
@@ -227,6 +221,35 @@ widget Card = Padding(
         ),
       ],
     ),
+  ),
+);
+
+widget StateLine = Padding(
+  padding: [0.0, 5.0, 0.0, 0.0],
+  child: Row(
+    children: [
+      ToneDot(tone: args.c.tone, size: 6.0),
+      SizedBox(width: 6.0),
+      Expanded(child: Text(text: args.c.line, maxLines: 1, overflow: "ellipsis", style: { fontSize: args.size, color: args.color })),
+    ],
+  ),
+);
+
+// How a done ended: a click opens the whole reply. These texts wrap freely, without maxLines: lib/state.js cuts them short.
+widget Ending = Pressable(
+  radius: 6.0,
+  hoverColor: data.theme.hover,
+  onTap: event "act" { a: args.c.open },
+  child: Column(
+    crossAxisAlignment: "stretch",
+    children: [
+      Padding(padding: [0.0, 5.0, 0.0, 0.0], child: Text(text: args.c.summary, style: { fontSize: 12.0, color: data.theme.fg })),
+      switch args.c.hasLeft {
+        true: Padding(padding: [0.0, 3.0, 0.0, 0.0], child: Text(text: args.c.left, style: { fontSize: 12.0, color: data.theme.yellow })),
+        default: SizedBox(),
+      },
+      StateLine(c: args.c, size: 11.0, color: data.theme.faint),
+    ],
   ),
 );
 
@@ -289,6 +312,34 @@ widget Dot = Container(width: args.size, height: args.size, decoration: { type: 
 widget ToneDot = Dot(
   size: args.size,
   color: switch args.tone { "red": data.theme.red, "yellow": data.theme.yellow, "green": data.theme.green, "accent": data.theme.accent, default: data.theme.faint },
+);
+
+// The whole last reply of a done, opened from its card.
+widget answer = Container(
+  color: data.theme.canvas,
+  child: Column(
+    crossAxisAlignment: "stretch",
+    children: [
+      Expanded(
+        child: SingleChildScrollView(
+          id: "answer",
+          primary: false,
+          padding: [22.0, 16.0, 22.0, 16.0],
+          child: Column(crossAxisAlignment: "stretch", children: [Markdown(text: data.text)]),
+        ),
+      ),
+      Container(height: 1.0, color: data.theme.border),
+      Padding(
+        padding: [22.0, 9.0, 12.0, 10.0],
+        child: Row(
+          children: [
+            Expanded(child: Text(text: data.proof, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.5, color: data.theme.faint })),
+            Btn(label: data.goLabel, icon: "terminal", act: data.go),
+          ],
+        ),
+      ),
+    ],
+  ),
 );
 
 // The images a session made, one at a time, with the arrow keys or the buttons.

@@ -16,13 +16,13 @@ test('one screen, three columns, every session in exactly one of them', () => {
     [
       ['you', 'precisa de você'],
       ['running', 'rodando'],
-      ['done', 'feito hoje'],
+      ['done', 'feito hoje e não vistos'],
     ],
   );
   const [you, running, done] = p.cols;
   assert.deepEqual(titles(you), ['prompt', 'question', 'pr', 'turn', 'solta'], 'red first, then the rest, newest first');
   assert.deepEqual(titles(running), ['running']);
-  assert.deepEqual(titles(done), ['proof', 'mine', 'fechada'], 'the proof found now, then by when');
+  assert.deepEqual(titles(done), ['proof', 'mine', 'fechada', 'não vista'], 'the proof found now, then by when, then the unseen ones of earlier days');
   const all = p.cols.flatMap((c) => c.cards.map((x) => x.title));
   assert.equal(new Set(all).size, all.length, 'no session twice');
   assert.ok(!all.includes('tarefas'), 'an idle manager lives in the header, not on the board');
@@ -65,7 +65,7 @@ test('feito: an open done goes to its tab, a closed one resumes; an earlier day 
   const done = panel(links, sessions, store, {}, NOW).cols[2];
   const mine = done.cards.find((c) => c.title === 'mine');
   const closed = done.cards.find((c) => c.title === 'fechada');
-  assert.deepEqual([mine.go, mine.line, mine.menu.map((m) => m.action)], ['go:mine', 'marcado por você', ['reopen:mine', 'write:mine', 'close:mine']]);
+  assert.deepEqual([mine.go, mine.line, mine.menu.map((m) => m.action)], ['go:mine', 'marcado por você · 13:00', ['reopen:mine', 'write:mine', 'close:mine']]);
   assert.deepEqual(
     [closed.go, closed.goTip, closed.line.startsWith('PR #57 mergeado · '), closed.showInput],
     ['resume:closed', 'retomar a conversa', true, false],
@@ -74,7 +74,28 @@ test('feito: an open done goes to its tab, a closed one resumes; an earlier day 
   const yesterday = dayOf(NOW - 26 * HOUR);
   const past = panel(links, sessions, store, { day: yesterday }, NOW).cols[2];
   assert.equal(past.title, `feito em ${yesterday.slice(8, 10)}/${yesterday.slice(5, 7)}`);
-  assert.deepEqual([titles(past), past.hasNext, past.cards[0].hasMenu], [['ontem'], true, false]);
+  assert.deepEqual([titles(past), past.hasNext, past.cards.at(-1).hasMenu], [['não vista', 'já vista', 'ontem'], true, false]);
+});
+
+test('a done he has not seen stays on the board on any later day, dated, until it is seen', () => {
+  const { links, sessions, store } = cases();
+  const later = NOW + 9 * 24 * HOUR;
+  const at = () => panel(links, sessions, store, {}, later).cols[2];
+  const card = at().cards.find((c) => c.title === 'não vista');
+  assert.deepEqual([card.line, card.tone, card.menu[0].action], ['TASK#98164 finalizada · 13/12 15:00', 'green', 'seen:missed']);
+  assert.ok(!titles(at()).includes('já vista'));
+  store.records.missed.done.seen = later;
+  store.records.closed.done.seen = later;
+  assert.deepEqual([at().title, titles(at())], ['feito hoje', ['proof']]);
+});
+
+test('the done card says how it ended and what was left, with the whole reply one click away', () => {
+  const { links, sessions, store } = cases();
+  const { cards } = panel(links, sessions, store, {}, NOW).cols[2];
+  const closed = cards.find((c) => c.title === 'fechada');
+  assert.ok(closed.summary.startsWith('Fiz o merge do PR e o deploy subiu.') && closed.summary.length <= 150);
+  assert.deepEqual([closed.left, closed.open], ['Falta cadastrar a chave em produção.', `reply:closed:${NOW - 3 * HOUR}`]);
+  assert.equal(cards.find((c) => c.title === 'mine').hasSummary, false, 'no reply, no summary');
 });
 
 test('the manager chips filter the board to one tree, with its tab and its menu', () => {

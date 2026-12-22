@@ -1,9 +1,9 @@
 'use strict';
 // The board (ADR-0014): one pass over the open tabs gives every session one state, and the panel, the sidebar and
-// sessions_list all read that pass. Three columns: precisa de você, rodando, feito (today, or a past day).
+// sessions_list all read that pass. Three columns: precisa de você, rodando, feito (today and whatever is not seen yet, or a past day).
 
 const { colorOf, bare, isOpen } = require('./links');
-const { stateOf, behindText, behindOf, prNumber, ownedPrs, PROMPT } = require('./state');
+const { stateOf, behindText, behindOf, summaryOf, prNumber, ownedPrs, PROMPT } = require('./state');
 const { dayOf } = require('./store');
 
 const hex = (h) => 0xff000000 + parseInt(String(h).replace('#', ''), 16);
@@ -23,6 +23,9 @@ const hm = (ms) => {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 const dm = (day) => `${day.slice(8, 10)}/${day.slice(5, 7)}`;
+
+/** When [at] was: the time, with the date when it was not today. */
+const when = (at, now) => (dayOf(at) === dayOf(now) ? hm(at) : `${dm(dayOf(at))} ${hm(at)}`);
 
 /** The managers at the top of the tree: [{ key, node }]. */
 const rootManagers = (links) => links.roots().map((key) => ({ key, node: links.nodes[key] }));
@@ -69,6 +72,28 @@ function chipsOf(s, r, sid) {
   return out;
 }
 
+/** The proof of the done [d] and when it came. */
+const ending = (d, now) => `${d.text} · ${when(d.at, now)}`;
+
+const NO_SUMMARY = { hasSummary: false, summary: '', left: '', hasLeft: false, open: '' };
+
+/** What the card of the done [d] of [r] says: how it ended, the proof and when, the way to the whole reply; green until seen. */
+function endingOf(r, d, now) {
+  const { lead, left } = summaryOf(d === r.done ? r.reply : d.reply);
+  return {
+    hasSummary: Boolean(lead),
+    summary: lead,
+    left,
+    hasLeft: Boolean(left),
+    open: `reply:${r.sessionId}:${d.at}`,
+    line: ending(d, now),
+    tone: d.seen || d.reopenedAt ? 'faint' : 'green',
+    age: '',
+  };
+}
+
+const seenItem = (r) => (r && r.done && !r.done.seen ? [{ action: `seen:${r.sessionId}`, label: 'marcar como visto', icon: 'check' }] : []);
+
 /** The card of an open tab. */
 function cardOf(e, ui, now) {
   const { s, r, st } = e;
@@ -80,7 +105,7 @@ function cardOf(e, ui, now) {
   const menu = [
     ...(st.code === 'continue' ? [{ action: `continue:${sid}`, label: 'continuar', icon: 'play' }] : []),
     ...(st.col === 'done'
-      ? [{ action: `reopen:${sid}`, label: 'reabrir', icon: 'undo' }]
+      ? [...seenItem(r), { action: `reopen:${sid}`, label: 'reabrir', icon: 'undo' }]
       : [{ action: `done:${sid}`, label: 'marcar como feito', icon: 'check' }]),
     ...(st.col !== 'you' ? [{ action: `write:${sid}`, label: writing ? 'esconder a mensagem' : 'mandar mensagem', icon: 'edit' }] : []),
     { action: `close:${sid}`, label: 'fechar a aba', icon: 'clear', red: true },
@@ -95,6 +120,8 @@ function cardOf(e, ui, now) {
     line: st.line,
     tone: toneOf(st),
     age: ago(st.since, now),
+    ...NO_SUMMARY,
+    ...(st.col === 'done' && r && r.done ? endingOf(r, r.done, now) : {}),
     chips: chipsOf(s, r, sid),
     hasChips: false,
     go: `go:${s.id}`,
@@ -110,7 +137,7 @@ function cardOf(e, ui, now) {
 }
 
 /** The card of a done whose tab closed, or of a past day's done. */
-function doneCardOf({ record: r, done, current }, open) {
+function doneCardOf({ record: r, done, current }, open, now) {
   const sid = r.sessionId;
   return {
     id: `${sid}@${done.at}`,
@@ -119,14 +146,12 @@ function doneCardOf({ record: r, done, current }, open) {
     manager: r.managerName || '',
     asked: r.asked || r.brief || '',
     hasAsked: Boolean(r.asked || r.brief),
-    line: `${done.text} · ${hm(done.at)}`,
-    tone: 'green',
-    age: '',
+    ...endingOf(r, done, now),
     chips: chipsOf(null, r, sid),
     hasChips: false,
     go: open ? `go:${open.id}` : `resume:${sid}`,
     goTip: open ? 'ir para a aba' : 'retomar a conversa',
-    menu: current ? [{ action: `reopen:${sid}`, label: 'reabrir', icon: 'undo' }] : [],
+    menu: current ? [...seenItem(r), { action: `reopen:${sid}`, label: 'reabrir', icon: 'undo' }] : [],
     showInput: false,
     input: '',
     clear: 0,
@@ -156,14 +181,16 @@ function panel(links, sessions, store, ui = {}, now = Date.now()) {
   const today = dayOf(now);
   const day = ui.day && ui.day < today ? ui.day : today;
   const openBySid = new Map(all.filter((e) => e.s.sessionId).map((e) => [e.s.sessionId, e]));
-  const dones = store
-    .doneOn(day)
-    .filter((d) => inView(rootOf(links, d.record.tabId, d.record.sessionId)))
-    .filter((d) => !(d.current && openBySid.has(d.record.sessionId) && openBySid.get(d.record.sessionId).st.col !== 'done'))
-    .map((d) => {
-      const e = openBySid.get(d.record.sessionId);
-      return flagged(d.current && e ? cardOf(e, ui, now) : doneCardOf(d, e && e.s));
-    });
+  const onDay = store.doneOn(day);
+  const older = day === today ? store.unseen().filter((d) => dayOf(d.done.at) < today) : [];
+  const inColumn = (d) =>
+    inView(rootOf(links, d.record.tabId, d.record.sessionId)) &&
+    !(d.current && openBySid.has(d.record.sessionId) && openBySid.get(d.record.sessionId).st.col !== 'done');
+  const late = older.some(inColumn);
+  const dones = [...onDay, ...older].filter(inColumn).map((d) => {
+    const e = openBySid.get(d.record.sessionId);
+    return flagged(d.current && e ? cardOf(e, ui, now) : doneCardOf(d, e && e.s, now));
+  });
   const fresh = day === today ? shown.filter((e) => e.st.code === 'proof').map((e) => flagged(cardOf(e, ui, now))) : [];
   dones.unshift(...fresh);
   const earlier = store.daysBefore(day)[0] || null;
@@ -213,7 +240,7 @@ function panel(links, sessions, store, ui = {}, now = Date.now()) {
       },
       {
         id: 'done',
-        title: day === today ? 'feito hoje' : `feito em ${dm(day)}`,
+        title: day === today ? (late ? 'feito hoje e não vistos' : 'feito hoje') : `feito em ${dm(day)}`,
         count: String(dones.length),
         tone: 'green',
         cards: dones,
@@ -335,4 +362,4 @@ function sidebar(links, sessions, store, now = Date.now()) {
   return { blocks, badge: red ? String(red) : '' };
 }
 
-module.exports = { look, panel, sidebar, onBoard, ago, rootOf };
+module.exports = { look, panel, sidebar, onBoard, ago, rootOf, ending };

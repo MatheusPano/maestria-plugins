@@ -93,7 +93,7 @@ test('the board opens with its library once; then every repaint sends only the d
   assert.ok(since(mark, 'sidebar.update').length > 0);
 });
 
-test('a PR the session created, merged after it began, makes it done; off screen its tab closes by itself', async () => {
+test('a PR the session created, merged after it began, makes it done; its tab closes by itself only after he saw it', async () => {
   const { records } = fresh();
   sessions = [tab('w', { onScreen: false })];
   const url = 'https://github.com/o/r/pull/77';
@@ -111,10 +111,50 @@ test('a PR the session created, merged after it began, makes it done; off screen
     [r.asked, r.prs[0].own, r.prs[0].state, r.done && r.done.by, r.done && r.done.text],
     ['abre o PR e faz o merge', true, 'MERGED', 'fact', 'PR #77 mergeado'],
   );
+  assert.equal(since(mark, 'session.close').length, 0, 'he has not seen it yet');
+  act(`reply:s-w:${r.done.at}`);
+  await wait();
+  await wait();
+  const shown = calls.slice(mark).find(([m, p]) => m.startsWith('view.') && p.viewId === 'resposta');
+  assert.deepEqual([shown[1].data.text, shown[1].data.go], [`Mergeado: ${url}`, 'resume:s-w']);
+  assert.ok(records()['s-w'].done.seen);
   assert.deepEqual(
     since(mark, 'session.close').map(([, p]) => p.tabId),
     ['w'],
   );
+});
+
+test('focus: coming to the tab of a done, or leaving it, is seeing it; the tab a restart restores in focus is not', async () => {
+  const { dataDir } = fresh();
+  const seen = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'sessions.json'), 'utf8')).records;
+  const focus = async (id) => {
+    sessions = ['x', 'y', 'z'].map((t) => tab(t, { focused: t === id, onScreen: true }));
+    handlers.note.event({ type: 'session.status' });
+    await wait(1000);
+  };
+  const file = path.join(dataDir, 'sessions.json');
+  const rec = (id) => ({
+    sessionId: `s-${id}`,
+    start: 1,
+    prs: [],
+    images: [],
+    ignore: [],
+    past: [],
+    seenAt: Date.now(),
+    reply: 'ok',
+    done: { at: Date.now(), by: 'fact', text: 'x' },
+  });
+  fs.writeFileSync(file, JSON.stringify({ v: 2, records: { 's-x': rec('x'), 's-y': rec('y'), 's-z': rec('z') } }));
+  handlers.req.initialize({ dataDir });
+  await focus('x');
+  assert.equal(seen()['s-x'].done.seen, undefined, 'restored in focus');
+  await focus('y');
+  assert.ok(seen()['s-x'].done.seen && seen()['s-y'].done.seen);
+  assert.equal(seen()['s-z'].done.seen, undefined);
+  sessions = [tab('z', { focused: true, onScreen: true })];
+  handlers.note.event({ type: 'session.closed' });
+  await wait(1000);
+  assert.equal(seen()['s-z'].done.seen, undefined, 'the focused tab closed and the focus fell on it');
 });
 
 test('a reply that asks William something is not done, even with the PR merged', async () => {

@@ -36,6 +36,7 @@ const CORE = new Set([
   'TextInput',
   'Picture',
   'KeyListener',
+  'Markdown',
 ]);
 
 const { dayOf } = require('../lib/store');
@@ -71,14 +72,15 @@ test('every widget the panel calls is defined in the library or comes with the a
   );
   assert.deepEqual(
     Object.keys(LIB).filter((w) => !called.has(w)),
-    ['root', 'image'],
+    ['root', 'answer', 'image'],
     'only the roots main.js opens',
   );
 });
 
 test('the cases cover every card: each state, chips, the box, a done with its tab and one without', () => {
   const cards = board().cols.flatMap((c) => c.cards);
-  assert.deepEqual([...new Set(cards.map((c) => c.tone))].sort(), ['accent', 'green', 'red', 'yellow']);
+  assert.deepEqual([...new Set(cards.map((c) => c.tone))].sort(), ['accent', 'faint', 'green', 'red', 'yellow']);
+  assert.ok(cards.some((c) => c.hasSummary && c.hasLeft));
   assert.ok(cards.some((c) => c.hasChips && c.chips.length >= 4));
   assert.ok(cards.some((c) => c.showInput && c.hint.startsWith('↵')));
   assert.ok(cards.some((c) => !c.hasMenu));
@@ -112,6 +114,15 @@ test('the title, what you asked and the state are one line each, flexed and elli
     });
     assert.deepEqual(found, { title: true, line: true, go: true }, lane.name);
   }
+});
+
+test('the summary of a done wraps: no maxLines, which gpui paints past the box', () => {
+  const lane = lanes().find((x) => x.card && x.card.hasLeft);
+  const seen = [];
+  walk(expand(LIB, 'Lane', { col: lane.col }, DATA), (n) => {
+    if (n.w === 'Text' && [lane.card.summary, lane.card.left].includes(n.a.text)) seen.push(n.a.maxLines);
+  });
+  assert.deepEqual(seen, [undefined, undefined]);
 });
 
 test('the check bites: a title out of its Expanded overflows the column', () => {

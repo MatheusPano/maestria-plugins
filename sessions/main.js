@@ -10,7 +10,7 @@ const { Links, tinted, bare, isOpen } = require('./lib/links');
 const { awake, typeInto } = require('./lib/wake');
 const { Sent, fromUser } = require('./lib/sent');
 const { Store, dayOf, shiftDay } = require('./lib/store');
-const { look, panel, sidebar } = require('./lib/board');
+const { look, panel, sidebar, ending } = require('./lib/board');
 const { stateOf, closable, PROMPT } = require('./lib/state');
 const { replies, cwdOf } = require('./lib/replies');
 const { Revival, CONTINUE } = require('./lib/revive');
@@ -32,9 +32,12 @@ const MANAGER_BRIEF = [
 
 const PANEL = 'painel';
 const IMAGES = 'imagens';
+const ANSWER = 'resposta';
 const LIBRARY = fs.readFileSync(path.join(__dirname, 'ui', 'panel.rfwtxt'), 'utf8');
 /** A tab that did not close waits this long before the next try. */
 const RETRY_MS = 10 * 60 * 1000;
+/** No event tells a focus change: while an open done is unseen, the focused tab is asked this often. */
+const FOCUS_MS = 2000;
 
 const state = {
   links: new Links(),
@@ -56,6 +59,7 @@ const state = {
   tinted: new Map(),
   compacted: new Map(),
   closeFailed: new Map(),
+  focused: null,
 };
 
 const setting = (id, fallback) => (state.settings[id] === undefined ? fallback : state.settings[id]);
@@ -142,11 +146,27 @@ function settleDone(sessions, now) {
     if (e.st.code === 'proof' && e.s.sessionId) state.store.markDone(e.s.sessionId, { by: 'fact', text: e.st.proof.text, key: e.st.proof.key });
 }
 
-/** A done tab off screen closes by itself (never a manager's): the done stays in "feito", with retomar. */
+/**
+ * William saw a done when he left its tab or came to it. The tab focused at the start is no sign (a restart restores
+ * it), nor one that got the focus because the focused tab closed, nor is a done that landed after he left: [seeLeft] runs before the new dones are settled, [seeCame] after.
+ */
+const focusedOf = (sessions) => sessions.find((s) => s.focused) || null;
+const movedFrom = (sessions, was, at) => Boolean(was && at && at.id !== was.id && sessions.some((s) => s.id === was.id));
+function seeLeft(sessions) {
+  const was = state.focused;
+  if (movedFrom(sessions, was, focusedOf(sessions)) && was.sessionId) state.store.markSeen(was.sessionId);
+}
+function seeCame(sessions) {
+  const at = focusedOf(sessions);
+  if (movedFrom(sessions, state.focused, at) && at.sessionId) state.store.markSeen(at.sessionId);
+  if (at) state.focused = { id: at.id, sessionId: at.sessionId || null };
+}
+
+/** A done tab he has seen, off screen, closes by itself (never a manager's): the done stays in "feito", with retomar. */
 async function closeDone(sessions, now) {
   for (const e of look(state.links, sessions, state.store, now)) {
     const { s, r, st } = e;
-    if (st.col !== 'done' || !r || !r.done || s.focused || s.onScreen || !closable(s) || e.manager) continue;
+    if (st.col !== 'done' || !r || !r.done || !r.done.seen || s.focused || s.onScreen || !closable(s) || e.manager) continue;
     if (e.key && state.links.children(e.key).length) continue;
     const opened = Date.parse(s.startedAt);
     if (Number.isFinite(opened) && r.done.at < opened) continue;
@@ -184,7 +204,9 @@ async function refresh() {
   state.lastSessions = sessions;
   state.store.see(sessions);
   state.revival.see(sessions);
+  seeLeft(sessions);
   settleDone(sessions, now);
+  seeCame(sessions);
   await closeDone(sessions, now);
   await compactIdle(sessions);
   if (state.links.reconcile(sessions)) writeLinks();
@@ -313,6 +335,7 @@ mx.onRequest('initialize', (params) => {
   state.dataDir = params.dataDir || path.join(os.homedir(), '.maestria-rs', 'plugin-data', 'maestria.sessions');
   state.settings = params.settings || {};
   state.file = path.join(state.dataDir, 'links.json');
+  state.focused = null;
   loadLinks();
   state.facts = facts({ exec });
   state.store = new Store({
@@ -417,6 +440,7 @@ async function closeTab(sid) {
   const s = await tabOf(sid);
   if (!closable(s)) throw new Error(`"${bare(s.title)}" está trabalhando; feche quando o turno acabar`);
   await mx.request('session.close', { tabId: s.id });
+  state.store.markSeen(s.sessionId);
   return schedule();
 }
 
@@ -434,16 +458,25 @@ async function reopenConversation({ sessionId, name, cwd: was, color = null, man
   return r.tabId;
 }
 
+/** Focuses the tab [tabId]; from the board, that is William going to see it. */
+async function goTo(tabId) {
+  await mx.request('session.focus', { tabId });
+  const s = state.lastSessions.find((x) => x.id === tabId);
+  if (s && state.store.markSeen(s.sessionId)) schedule();
+  return null;
+}
+
 /** "retomar" a done whose tab closed: focuses it when it is open again, else resumes it in a new tab. */
 async function resume(sid) {
   const open = (await listSessions()).find((s) => s.sessionId === sid && isOpen(s));
-  if (open) return mx.request('session.focus', { tabId: open.id });
+  if (open) return goTo(open.id);
   const r = state.store.get(sid);
   if (!r) return null;
   const key = Object.keys(state.links.nodes).find((k) => state.links.nodes[k].sessionId === sid);
   const node = key ? state.links.nodes[key] : null;
   const tabId = await reopenConversation({ sessionId: sid, name: r.name, cwd: r.cwd, color: node ? node.color : null, manager: Boolean(node && node.manager) });
   if (node) node.tabId = tabId;
+  state.store.markSeen(sid);
   return save();
 }
 
@@ -521,6 +554,31 @@ async function showShots(sid, i = null) {
   return mx.request('view.open', { viewId: IMAGES, title, modal: true, width: 1240, height: 820, rfw: { library: LIBRARY, root: 'image' }, data });
 }
 
+/** The whole last reply of the conversation [sid] at the done of [at], which counts as seen once it is on screen. */
+async function showReply(sid, at) {
+  const r = state.store.get(sid);
+  const done = r && [r.done, ...r.past].find((d) => d && d.at === at);
+  if (!done) return null;
+  const open = state.lastSessions.find((s) => s.sessionId === sid && isOpen(s));
+  const data = {
+    text: (done === r.done ? r.reply : done.reply) || 'A última resposta dessa sessão não ficou guardada.',
+    proof: ending(done, Date.now()),
+    go: `resume:${sid}`,
+    goLabel: open ? 'ir para a aba' : 'retomar a conversa',
+  };
+  await mx.request('view.open', {
+    viewId: ANSWER,
+    title: `como ficou · ${r.name}`,
+    modal: true,
+    width: 860,
+    height: 720,
+    rfw: { library: LIBRARY, root: 'answer' },
+    data,
+  });
+  if (done === r.done) state.store.markSeen(sid);
+  return schedule();
+}
+
 /** The PR [i] of the session [sid]. */
 function openPr(sid, i) {
   const r = state.store.get(sid);
@@ -572,7 +630,7 @@ async function onTree(verb, a, b) {
 async function onAction(act, values) {
   const [verb, a = '', ...rest] = act.split(':');
   const b = rest.join(':');
-  if (verb === 'go') return mx.request('session.focus', { tabId: a });
+  if (verb === 'go') return goTo(a);
   if (verb === 'send') return send(a, values && values.text);
   if (verb === 'paste') return paste(a);
   if (verb === 'done') {
@@ -583,6 +641,11 @@ async function onAction(act, values) {
     state.store.reopen(a);
     return schedule();
   }
+  if (verb === 'seen') {
+    state.store.markSeen(a);
+    return schedule();
+  }
+  if (verb === 'reply') return showReply(a, Number(b));
   if (verb === 'write') {
     state.ui.writing[a] = !state.ui.writing[a];
     return schedule();
@@ -621,13 +684,23 @@ mx.onNotification('view.action', ({ viewId, action, values }) => {
     onLink(action).catch((e) => mx.log('link', action, e.message));
     return;
   }
-  if (id !== 'sidebar' && id !== PANEL && id !== IMAGES) return;
+  if (id !== 'sidebar' && id !== PANEL && id !== IMAGES && id !== ANSWER) return;
   const act = String(action === 'act' ? (values && (values.a || values.action)) || '' : action || (values && values.action) || '');
-  onAction(act, values).catch((e) => {
-    mx.log('action', act, e.message);
-    banner(e.message);
-  });
+  const leave = id === ANSWER ? mx.request('view.close', { viewId: ANSWER }).catch(() => {}) : Promise.resolve();
+  leave
+    .then(() => onAction(act, values))
+    .catch((e) => {
+      mx.log('action', act, e.message);
+      banner(e.message);
+    });
 });
+
+setInterval(async () => {
+  const waiting = (s) => s.kind === 'claude' && isOpen(s) && state.store.unseen().some((d) => d.record.sessionId === s.sessionId);
+  if (!state.store || !state.lastSessions.some(waiting)) return;
+  const s = await mx.request('sessions.focused').catch(() => null);
+  if (s && s.id !== (state.focused && state.focused.id)) schedule();
+}, FOCUS_MS).unref();
 
 /** The state changes with time alone (a turn without its Stop hook, the wait clock): look again every 30 s. */
 setInterval(() => {
