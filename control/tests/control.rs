@@ -106,6 +106,18 @@ async fn state_gathers_screens_layout_sessions_and_focus() {
 }
 
 #[tokio::test]
+async fn state_shows_which_claude_owns_a_hidden_shell() {
+    let fake = ready().await;
+    fake.respond("sessions.list", |_| {
+        Ok(json!([{"id": "t1", "kind": "claude"}, {"id": "t3", "kind": "shell", "shellOf": "t1"}]))
+    });
+    let result = call(&fake, "control_state", json!({})).await;
+    let state: Value = serde_json::from_str(&text(&result)).unwrap();
+    assert!(state["sessions"][0].get("shellOf").is_none());
+    assert_eq!(state["sessions"][1]["shellOf"], "t1");
+}
+
+#[tokio::test]
 async fn tabs_open_claude() {
     let fake = ready().await;
     let result = call(
@@ -606,4 +618,38 @@ async fn missing_required_arg_is_an_error() {
     let result = call(&fake, "control_screens", json!({"action": "delete"})).await;
     assert!(is_error(&result));
     assert!(text(&result).contains("id"));
+}
+
+#[tokio::test]
+async fn open_shell_hidden_ties_the_shell_to_the_caller() {
+    let mut caps = ALL.to_vec();
+    caps.push(("hiddenShells", 1));
+    let fake = ready_with(&caps).await;
+    let result = call(
+        &fake,
+        "control_tabs",
+        json!({"action": "open_shell", "hidden": true, "cwd": "/x"}),
+    )
+    .await;
+    assert_eq!(
+        sent(&fake, "session.openShell"),
+        json!({"cwd": "/x", "shellOf": "me"})
+    );
+    assert_eq!(text(&result), json!({"tabId": "t3"}).to_string());
+}
+
+#[tokio::test]
+async fn open_shell_hidden_needs_a_maestria_with_hidden_shells() {
+    let fake = ready().await;
+    let result = call(
+        &fake,
+        "control_tabs",
+        json!({"action": "open_shell", "hidden": true}),
+    )
+    .await;
+    assert!(is_error(&result));
+    assert_eq!(text(&result), "precisa da Maestria 3.12 ou mais nova");
+    assert!(!called(&fake, "session.openShell"));
+    let plain = call(&fake, "control_tabs", json!({"action": "open_shell"})).await;
+    assert!(!is_error(&plain));
 }

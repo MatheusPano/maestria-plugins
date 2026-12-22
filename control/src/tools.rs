@@ -15,6 +15,7 @@ pub const NAMES: &[&str] = &[
 ];
 
 const TOO_OLD: &str = "precisa da Maestria 3.10 ou mais nova";
+const TOO_OLD_FOR_HIDDEN: &str = "precisa da Maestria 3.12 ou mais nova";
 const TOO_OLD_TO_WAIT: &str = "precisa da Maestria 3.11 ou mais nova";
 
 type Outcome = Result<Value, String>;
@@ -173,7 +174,20 @@ async fn tabs(h: &Host, call: &ToolCall) -> Outcome {
             host("session.openClaude", h.open_claude(options).await).map(tab_id)
         }
         "open_shell" => {
+            let shell_of = if a.flag("hidden") {
+                if h.capability("hiddenShells") == 0 {
+                    return Err(TOO_OLD_FOR_HIDDEN.into());
+                }
+                Some(
+                    call.tab_id
+                        .clone()
+                        .ok_or_else(|| "não sei qual é a sua aba".to_string())?,
+                )
+            } else {
+                None
+            };
             let options = OpenShell {
+                shell_of,
                 cwd: a.str("cwd").map(Into::into),
                 command: a.str("command").map(Into::into),
                 label: a.str("title").map(Into::into),

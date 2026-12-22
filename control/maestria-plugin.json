@@ -1,7 +1,7 @@
 {
   "id": "maestria.control",
   "name": "Control",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Deixa o claude dirigir a Maestria: abrir, fechar e renomear abas, arrumar os painéis, trocar de tela, ler e digitar em terminais, rodar ações do app e mudar configurações.",
   "icon": "icons/control.svg",
   "maestria": "3.10.0",
@@ -41,6 +41,7 @@
     "app.control"
   ],
   "contributes": {
+    "instructions": "Hidden shells: control_tabs open_shell with hidden:true opens a terminal tied to your session. It is not placed in the grid and takes no focus; the user can peek at it from your header.\nEach session decides when to use one. Keep short local commands (ls, cat, git status) in the Bash tool. Use a hidden shell when:\n- a command runs long and its end matters;\n- a remote connection should be reused: open ssh once in a hidden shell and send commands through it (control_terminal send_text) instead of a new connection per command;\n- the user may have to type something, like a password.\nWaiting: control_terminal wait blocks until a regex shows up or, after mark_commands on that shell, until the command finishes (command-finished: output and exit code). subscribe does the same in the background and wakes you when it hits.\nCalling the user: control_tabs focus on the shell brings it up for them.\nHidden shells close with your session; close the ones you no longer need with control_close_tab.",
     "tools": [
       {
         "name": "control_state",
@@ -53,7 +54,7 @@
       },
       {
         "name": "control_tabs",
-        "description": "Manage tabs. open_claude (cwd?, prompt?, title?) and open_shell (cwd?, command?, title?) open a tab and return {tabId}; open_file (path) opens a file in a reader tab and returns {tabId}; focus (tabId) focuses a tab; rename (tabId?, title) renames it (default: your own tab) and returns {title}; move_to_screen (tabId?, screen?, follow?) moves a tab from its current screen to a screen id (omit for the sessions screen), following it only if follow is true, leaving its other screens alone; replicate_to_screen (tabId?, screen?) also shows the tab on another screen while keeping the screens it is already on; remove_from_screen (tabId?, screen?) takes it off one screen and is refused when that is its last.",
+        "description": "Manage tabs. open_claude (cwd?, prompt?, title?) and open_shell (cwd?, command?, title?) open a tab and return {tabId}; open_file (path) opens a file in a reader tab and returns {tabId}; focus (tabId) focuses a tab; rename (tabId?, title) renames it (default: your own tab) and returns {title}; move_to_screen (tabId?, screen?, follow?) moves a tab from its current screen to a screen id (omit for the sessions screen), following it only if follow is true, leaving its other screens alone; replicate_to_screen (tabId?, screen?) also shows the tab on another screen while keeping the screens it is already on; remove_from_screen (tabId?, screen?) takes it off one screen and is refused when that is its last. open_shell with hidden:true ties the shell to your session instead of placing it; focus on one of your hidden shells brings it to the user (to type a password, say).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -102,6 +103,10 @@
             "follow": {
               "type": "boolean",
               "description": "Switch to the destination screen too."
+            },
+            "hidden": {
+              "type": "boolean",
+              "description": "open_shell: hide the shell under your own session instead of placing it; the user peeks it from your header."
             }
           },
           "additionalProperties": false,
