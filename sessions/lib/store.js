@@ -34,6 +34,9 @@ const CLEAN_END = new Set(['clear', 'resume', 'logout', 'prompt_input_exit']);
 const turnEnded = (name, p) =>
   name === 'Stop' || name === 'StopFailure' || (name === 'PostToolUseFailure' && Boolean(p.is_interrupt)) || (name === 'SessionEnd' && CLEAN_END.has(p.reason));
 
+/** The subagents a Stop says are still running. */
+const runningAgents = (p) => (p.background_tasks || []).filter((t) => t.type === 'subagent' && t.status === 'running').map((t) => t.id);
+
 const pad = (n) => String(n).padStart(2, '0');
 const dayOf = (ms) => {
   const d = new Date(ms);
@@ -106,7 +109,9 @@ const blank = (sessionId, start) => ({
   asked: '',
   brief: '',
   busy: false,
+  agents: [],
   lastEventAt: start,
+  turnAt: 0,
   promptAt: 0,
   stopAt: 0,
   reply: '',
@@ -298,10 +303,29 @@ class Store {
       if (this.addPrs(r, createdPrs(p), true)) this.factsAt.delete(sessionId);
       for (const file of imagesOf(p)) r.images = [...r.images.filter((x) => x !== file), file].slice(-IMAGES);
     }
-    if (IN_TURN.has(name)) r.busy = true;
-    else if (turnEnded(name, p)) r.busy = false;
+    if (p.agent_id) this.agent(r, name, p.agent_id);
+    else {
+      r.turnAt = now;
+      if (IN_TURN.has(name)) r.busy = true;
+      if (turnEnded(name, p)) r.busy = false;
+      if (name === 'Stop') r.agents = runningAgents(p);
+      if (name === 'SessionEnd' && !r.busy) r.agents = [];
+    }
     this.save();
     return r;
+  }
+
+  /** A hook of the subagent [id]: at work from its first tool call until it stops. */
+  agent(r, name, id) {
+    const others = (r.agents || []).filter((x) => x !== id);
+    if (name === 'PreToolUse') r.agents = [...others, id];
+    if (name === 'SubagentStop') r.agents = others;
+  }
+
+  /** The conversation was at work when last heard: in its own turn, or with a subagent running. */
+  working(sessionId) {
+    const r = this.get(sessionId);
+    return Boolean(r && (r.busy || (r.agents || []).length));
   }
 
   prompt(r, p, byUser) {

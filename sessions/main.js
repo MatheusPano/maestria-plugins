@@ -348,7 +348,7 @@ mx.onRequest('initialize', (params) => {
   state.revival = new Revival({
     request,
     list: () => mx.request('sessions.list'),
-    midTurn: (s) => Boolean(state.store.get(s.sessionId) && state.store.get(s.sessionId).busy),
+    midTurn: (s) => state.store.working(s.sessionId),
     changed: schedule,
     log: (...a) => mx.log(...a),
   });

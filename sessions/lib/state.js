@@ -9,7 +9,7 @@ const PROMPT = new Set(['waitingPermission', 'waitingAnswer']);
 const BUSY_GRACE = 30 * 1000;
 /** "ready" mid-turn is an auto-compact and lasts seconds; a turn "ready" this long ended without a hook. */
 const STALE_READY = 10 * 60 * 1000;
-/** Background work with no hook this long, the turn over, is stuck: it needs you. */
+/** Background agents with no hook this long, the turn over, are stuck: they need you. */
 const SILENT_BEHIND = 60 * 60 * 1000;
 
 const plain = (text) =>
@@ -137,7 +137,7 @@ function proofsOf(r, branch = '') {
 /** The hooks still hold the turn open while the tab looks stopped, for as long as that can be true. */
 function hooksOpen(s, r, now) {
   if (!r || !r.busy || s.hibernated) return false;
-  const quiet = now - (r.lastEventAt || 0);
+  const quiet = now - (r.turnAt || r.lastEventAt || 0);
   if (s.status === 'idle') return quiet < BUSY_GRACE;
   if (s.status === 'ready') return quiet < STALE_READY;
   return false;
@@ -151,20 +151,30 @@ const WAITS = { waitingAnswer: 'pergunta na aba', waitingPermission: 'permissão
 
 const you = (code, line, since, red = false) => ({ col: 'you', code, line, since: since || 0, red });
 
+const works = (line, r) => ({ col: 'running', code: 'running', line, since: (r && (r.promptAt || r.lastEventAt)) || 0, red: false });
+
 /**
  * Where the open tab [s] (a sessions.list entry, with `interrupted` from lib/revive) of the record [r] goes: col 'you',
  * 'running' or 'done', with the one-line state, its code and since when. Code 'proof' is a done the caller records.
+ * A turn that ended needs you even with background work still counted; a done waits for it (ADR-0016).
  */
 function stateOf(s, r, now = Date.now()) {
   const last = (r && r.lastEventAt) || 0;
   if (s.needsYou || PROMPT.has(s.status))
     return you('prompt', WAITS[s.status] || `esperando você na aba${s.statusLabel ? ` (${s.statusLabel})` : ''}`, last || now, true);
-  const quiet = behindOf(s) && r && !r.busy && last ? now - last : 0;
+  if (running(s) || hooksOpen(s, r, now)) return works((r && r.busy && r.lastTool) || 'pensando', r);
+  const rest = restOf(s, r, now);
+  if (!behindOf(s) || rest.code === 'continue') return rest;
+  const ended = Boolean(r && r.stopAt) && r.stopAt >= (r.promptAt || 0);
+  if (ended && rest.red && rest.code !== 'pr') return rest;
+  const quiet = r && last ? now - last : 0;
   if (agentsOf(s) && quiet > SILENT_BEHIND) return you('silent', `${behindText(s)} sem sinal há ${Math.floor(quiet / 3600000)} h`, last, true);
-  if (running(s) || agentsOf(s) || (commandsOf(s) && quiet <= SILENT_BEHIND) || hooksOpen(s, r, now)) {
-    const doing = r && r.busy && r.lastTool ? r.lastTool : !running(s) && behindOf(s) ? `esperando ${behindText(s)}` : 'pensando';
-    return { col: 'running', code: 'running', line: doing, since: (r && r.promptAt) || last, red: false };
-  }
+  return (ended && rest.col === 'you') || quiet > SILENT_BEHIND ? rest : works(`esperando ${behindText(s)}`, r);
+}
+
+/** The state of a tab whose turn is over, background work aside. */
+function restOf(s, r, now) {
+  const last = (r && r.lastEventAt) || 0;
   const since = (r && (r.stopAt || r.replyAt)) || last;
   const later = r && r.done && (r.stopAt || 0) > r.done.at;
   const reopened = s.interrupted || cutOf(s, r) || (later && (r.error || needsYouOf(r.reply)));
