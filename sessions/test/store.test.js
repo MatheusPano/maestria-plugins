@@ -72,6 +72,70 @@ test("a subagent's hooks neither open nor close the session's own turn", () => {
   assert.equal(store.get('s1').busy, true);
 });
 
+test('a call auto mode blocked marks its idle tab as waiting for you until the next prompt, the call running, or the process ending', () => {
+  let read = { text: 'O que falta: mergear.', blocked: { tool_name: 'Bash', tool_input: { description: 'Merge PR 119' } } };
+  const store = make({ readReply: () => read });
+  const stop = () => store.hook('Stop', { session_id: 's1' }, tab());
+  const idle = tab({ status: 'idle' });
+  const shown = (s = idle) => store.mark([s])[0];
+  stop();
+  assert.deepEqual([shown().needsYou, shown().blocked], [true, 'Merge PR 119']);
+  assert.equal(shown({ ...idle, hibernated: true }).blocked, undefined, 'its process is gone, and the prompt with it');
+  for (const name of ['UserPromptSubmit', 'PreToolUse', 'SessionEnd']) {
+    stop();
+    store.hook(name, { session_id: 's1', prompt: 'segue', tool_name: 'Bash' }, tab());
+    assert.equal(shown(), idle, name);
+  }
+  stop();
+  store.markDone('s1', { by: 'you', text: 'marcado por você' });
+  assert.equal(shown().needsYou, true, 'his click does not answer it: nothing may be typed there');
+  read = { text: 'Pronto.' };
+  stop();
+  assert.equal(shown(), idle);
+});
+
+test('his click replaces a done by fact; a reopen sets the finished task aside even with a PR still open', () => {
+  const store = make();
+  const r = store.ensure('s1', tab());
+  Object.assign(r, { task: { number: 'TASK#7', state: 'FINISHED', wasOpen: true }, prs: [{ url: 'https://github.com/o/r/pull/1', state: 'OPEN', own: true }] });
+  store.markDone('s1', { by: 'fact', text: 'TASK#7 finalizada', key: 'x' });
+  assert.equal(store.markDone('s1', { by: 'you', text: 'marcado por você' }), true);
+  assert.equal(r.done.by, 'you');
+  store.reopen('s1');
+  assert.ok(r.ignore.includes('task:TASK#7'));
+});
+
+test('a done by fact is taken back without spending its proof; his click is not', () => {
+  const store = make();
+  const r = store.ensure('s1', tab());
+  store.markDone('s1', { by: 'fact', text: 'TASK#7 finalizada', key: 'task:TASK#7' });
+  assert.equal(store.retract('s1'), true);
+  assert.deepEqual([r.done, r.ignore, r.past], [null, [], []]);
+  store.markDone('s1', { by: 'you', text: 'x' });
+  assert.equal(store.retract('s1'), false);
+});
+
+test('a PR gh fails on is unreadable only after a while, and readable again when it answers; creating a cited PR makes it its work', async () => {
+  const now = clock();
+  const store = make({ now });
+  const url = 'https://github.com/o/r/pull/80';
+  store.hook('UserPromptSubmit', { session_id: 's1', prompt: `revisa ${url}` }, tab());
+  const r = store.get('s1');
+  assert.deepEqual(r.prs, [{ url, state: null, own: true, cited: true }]);
+  let answer = null;
+  const facts = { pr: async () => answer, taskInfo: async () => null };
+  await store.gather(r, facts);
+  assert.equal(r.prs[0].unreadable, false);
+  now.add(16 * 60 * 1000);
+  await store.gather(r, facts);
+  assert.equal(r.prs[0].unreadable, true);
+  answer = { state: 'OPEN', ci: 'ok' };
+  await store.gather(r, facts);
+  assert.deepEqual([r.prs[0].state, 'unreadable' in r.prs[0]], ['OPEN', false]);
+  store.addPrs(r, [url], true);
+  assert.equal('cited' in r.prs[0], false);
+});
+
 test('a PR it created and a task it started are its own; the task in the title does not replace the started one', () => {
   const store = make();
   store.hook(
@@ -109,7 +173,7 @@ test('new work on a done session reopens it: the done goes to the past and its p
   const store = make({ now });
   store.see([tab()]);
   assert.equal(store.markDone('s1', { by: 'fact', text: 'PR #1 mergeado', key: 'pr:u1' }), true);
-  assert.equal(store.markDone('s1', { by: 'you', text: 'x' }), false, 'already done');
+  assert.equal(store.markDone('s1', { by: 'fact', text: 'x' }), false, 'already done');
   assert.deepEqual(
     store.doneOn(dayOf(T0)).map((d) => [d.record.sessionId, d.done.text, d.current]),
     [['s1', 'PR #1 mergeado', true]],

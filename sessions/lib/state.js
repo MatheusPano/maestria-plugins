@@ -92,7 +92,7 @@ function behindText(s) {
   return [n && `${n} ${n === 1 ? 'agente' : 'agentes'}`, commandsOf(s) && 'shell'].filter(Boolean).join(' + ');
 }
 /** Closing loses no work: hibernated, stopped or ended, and nothing in the background. */
-const closable = (s) => Boolean(s) && (s.hibernated || RESTING.has(s.status) || s.status === 'ended') && !behindOf(s);
+const closable = (s) => Boolean(s) && !s.needsYou && (s.hibernated || RESTING.has(s.status) || s.status === 'ended') && !behindOf(s);
 
 const PULL = /\/pull\/(\d+)/;
 const prNumber = (url) => {
@@ -113,22 +113,33 @@ const ownedPrs = (r, branch = '') => {
 };
 
 /**
+ * The PRs that hold a done back: open, or not read yet (one gh cannot read holds nothing). One only cited in a prompt,
+ * such as a PR to review, is not its work to merge.
+ */
+const holding = (r, branch = '') =>
+  ownedPrs(r, branch).filter((p) => (!p.cited || p.head === (branch || r.branch)) && (p.state === 'OPEN' || (!p.state && !p.unreadable)));
+
+/**
  * The proof that the session [r] (a store record) is done, or null: its task finished after it began (or it saw the
- * task open first), or every PR of its own merged after it began (or it saw the PR open first). A proof the session
- * was reopened past is ignored.
+ * task open first) and no PR of its own is open, or every PR of its own merged after it began (or it saw the PR open
+ * first). A proof the session was reopened past is ignored.
  */
 function proofOf(r, branch = '') {
+  if (holding(r, branch).length) return null;
   const ignored = new Set((r && r.ignore) || []);
   return proofsOf(r, branch).find((p) => !ignored.has(p.key)) || null;
 }
+
+/** An open PR of its own takes back even a done already recorded; one not read yet only delays a new one. */
+const heldOpen = (r, branch) => holding(r, branch).some((p) => p.state === 'OPEN');
 
 /** Every proof [r] holds now, set aside or not: a reopen sets them all aside. */
 function proofsOf(r, branch = '') {
   if (!r) return [];
   const out = [];
   const t = r.task;
-  if (t && t.state === 'FINISHED' && (after(t.finishedAt, r.start) || t.wasOpen)) out.push({ key: `task:${t.number}`, text: `${t.number} finalizada` });
   const prs = ownedPrs(r, branch);
+  if (t && t.state === 'FINISHED' && (after(t.finishedAt, r.start) || t.wasOpen)) out.push({ key: `task:${t.number}`, text: `${t.number} finalizada` });
   if (prs.length && prs.every((p) => p.state === 'MERGED' && (after(p.mergedAt, r.start) || p.wasOpen)))
     out.push({ key: `pr:${prs.map((p) => p.url).join(' ')}`, text: prs.length === 1 ? `PR ${prNumber(prs[0].url)} mergeado` : `${prs.length} PRs mergeados` });
   return out;
@@ -160,8 +171,14 @@ const works = (line, r) => ({ col: 'running', code: 'running', line, since: (r &
  */
 function stateOf(s, r, now = Date.now()) {
   const last = (r && r.lastEventAt) || 0;
-  if (s.needsYou || PROMPT.has(s.status))
-    return you('prompt', WAITS[s.status] || `esperando você na aba${s.statusLabel ? ` (${s.statusLabel})` : ''}`, last || now, true);
+  const dismissed = s.blocked && r && r.done && r.done.by === 'you';
+  if ((s.needsYou && !dismissed) || PROMPT.has(s.status))
+    return you(
+      'prompt',
+      (s.blocked && `rodar mesmo assim? ${s.blocked}`) || WAITS[s.status] || `esperando você na aba${s.statusLabel ? ` (${s.statusLabel})` : ''}`,
+      last || now,
+      true,
+    );
   if (running(s) || hooksOpen(s, r, now)) return works((r && r.busy && r.lastTool) || 'pensando', r);
   const rest = restOf(s, r, now);
   if (!behindOf(s) || rest.code === 'continue') return rest;
@@ -177,7 +194,9 @@ function restOf(s, r, now) {
   const last = (r && r.lastEventAt) || 0;
   const since = (r && (r.stopAt || r.replyAt)) || last;
   const later = r && r.done && (r.stopAt || 0) > r.done.at;
-  const reopened = s.interrupted || cutOf(s, r) || (later && (r.error || needsYouOf(r.reply)));
+  const open = ownedPrs(r, s.branch).filter((p) => p.state === 'OPEN');
+  const marked = Boolean(r && r.done && r.done.by === 'you');
+  const reopened = (!marked && heldOpen(r, s.branch)) || s.interrupted || cutOf(s, r) || (later && (r.error || needsYouOf(r.reply)));
   if (r && r.done && !reopened) return { col: 'done', code: r.done.by === 'you' ? 'you' : 'fact', line: r.done.text, since: r.done.at, red: false };
   if (s.interrupted) return you('continue', s.interrupted.text, s.interrupted.at, true);
   if (cutOf(s, r)) return you('continue', 'hibernou no meio do turno — continuar?', last, true);
@@ -186,7 +205,6 @@ function restOf(s, r, now) {
   if (ask) return you('question', ask, since, true);
   const proof = proofOf(r, s.branch);
   if (proof) return { col: 'done', code: 'proof', line: proof.text, since: now, red: false, proof };
-  const open = ownedPrs(r, s.branch).filter((p) => p.state === 'OPEN');
   if (open.length) return you('pr', `PR ${prNumber(open[open.length - 1].url)} aberto: revisar e mergear`, since, true);
   if (r && r.reply) return you('turn', `terminou: ${cut(r.reply, 160)}`, since);
   return you('idle', r && (r.asked || r.brief) ? 'terminou o turno' : 'esperando o primeiro pedido', since);
@@ -211,6 +229,7 @@ module.exports = {
   behindOf,
   behindText,
   closable,
+  heldOpen,
   running,
   prNumber,
   ownedPrs,

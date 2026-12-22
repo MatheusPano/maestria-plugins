@@ -11,7 +11,7 @@ const { awake, typeInto } = require('./lib/wake');
 const { Sent, fromUser } = require('./lib/sent');
 const { Store, dayOf, shiftDay } = require('./lib/store');
 const { look, panel, sidebar, ending } = require('./lib/board');
-const { stateOf, closable, PROMPT } = require('./lib/state');
+const { stateOf, closable, heldOpen, PROMPT } = require('./lib/state');
 const { replies, cwdOf } = require('./lib/replies');
 const { Revival, CONTINUE } = require('./lib/revive');
 const { facts } = require('./lib/facts');
@@ -75,7 +75,7 @@ async function request(method, params) {
   return r;
 }
 
-const mark = (sessions) => (state.revival ? state.revival.mark(sessions) : sessions);
+const mark = (sessions) => (state.revival ? state.revival.mark(state.store.mark(sessions)) : sessions);
 const listSessions = async () => mark((await mx.request('sessions.list')) || []);
 
 const wakeIo = {
@@ -140,8 +140,9 @@ function sendOnce(memo, wrong, value, send) {
   return Promise.all(fresh.map(send));
 }
 
-/** A done backed by a proof is written down the first time the board sees it. */
+/** A done backed by a proof is written down the first time the board sees it, and taken back when a PR of its own is open. */
 function settleDone(sessions, now) {
+  for (const s of sessions) if (s.sessionId && heldOpen(state.store.get(s.sessionId), s.branch)) state.store.retract(s.sessionId);
   for (const e of look(state.links, sessions, state.store, now))
     if (e.st.code === 'proof' && e.s.sessionId) state.store.markDone(e.s.sessionId, { by: 'fact', text: e.st.proof.text, key: e.st.proof.key });
 }
