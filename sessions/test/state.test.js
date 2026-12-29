@@ -12,10 +12,10 @@ const tab = (over = {}) => ({ id: 't', kind: 'claude', sessionId: 's', status: '
 const rec = (over = {}) => ({ sessionId: 's', start: START, prs: [], task: null, ignore: [], reply: '', lastEventAt: NOW - HOUR, stopAt: NOW - HOUR, ...over });
 const pr = (n, state, over = {}) => ({ url: `https://github.com/o/r/pull/${n}`, state, ...over });
 
-test('a task finished before the conversation began is no proof: the stale branch of BUG#96971 stays on you', () => {
+test('a task finished before the conversation began is no proof: the stale branch of BUG#96971 is no done', () => {
   const stale = rec({ task: { number: 'TASK#92418', state: 'FINISHED', finishedAt: START - 20 * 24 * HOUR } });
   assert.equal(proofOf(stale), null);
-  assert.equal(stateOf(tab(), stale, NOW).col, 'you');
+  assert.equal(stateOf(tab(), stale, NOW).col, 'ended');
   const here = rec({ task: { number: 'TASK#7', state: 'FINISHED', finishedAt: START + HOUR } });
   assert.deepEqual(proofOf(here), { key: 'task:TASK#7', text: 'TASK#7 finalizada' });
   const seenOpen = rec({ task: { number: 'TASK#7', state: 'FINISHED', wasOpen: true } });
@@ -54,7 +54,7 @@ test('a proof the session was reopened past is set aside; a recorded done is don
   assert.equal(stateOf(tab({ status: 'tool' }), rec({ done: { at: NOW - HOUR, by: 'you', text: 'x' } }), NOW).col, 'running', 'working again');
 });
 
-test('a prompt in the tab, an error, a cut turn and an idle tab all need you; only the first three in red', () => {
+test('a prompt in the tab, an error and a cut turn need you; a turn that only ended does not', () => {
   assert.deepEqual(
     [stateOf(tab({ status: 'waitingPermission', needsYou: true }), rec(), NOW)].map((x) => [x.col, x.line, x.red]),
     [['you', 'permissão na aba', true]],
@@ -66,31 +66,32 @@ test('a prompt in the tab, an error, a cut turn and an idle tab all need you; on
   assert.equal(stateOf(tab({ hibernated: true, status: 'ended' }), rec({ busy: true }), NOW).code, 'continue');
   assert.equal(stateOf(tab({ interrupted: { text: 'interrompida pelo reboot — continuar?', at: NOW } }), rec(), NOW).code, 'continue');
   const idle = stateOf(tab(), rec({ reply: 'Terminei o export.\nO CSV está em /tmp/x.csv.' }), NOW);
-  assert.deepEqual([idle.col, idle.code, idle.red, idle.line], ['you', 'turn', false, 'terminou: Terminei o export. O CSV está em /tmp/x.csv.']);
-  assert.equal(stateOf(tab(), rec({ stopAt: 0, reply: '' }), NOW).line, 'esperando o primeiro pedido');
+  assert.deepEqual([idle.col, idle.code, idle.red, idle.line], ['ended', 'turn', false, 'terminou: Terminei o export. O CSV está em /tmp/x.csv.']);
+  const fresh = stateOf(tab(), rec({ stopAt: 0, reply: '' }), NOW);
+  assert.deepEqual([fresh.col, fresh.line], ['ended', 'esperando o primeiro pedido']);
 });
 
 test('rodando: the tab works, the hooks still hold the turn, or something runs in the background', () => {
   const work = stateOf(tab({ status: 'tool' }), rec({ busy: true, lastTool: 'npm test', promptAt: NOW - 60000 }), NOW);
   assert.deepEqual([work.col, work.line, work.since], ['running', 'npm test', NOW - 60000]);
   assert.equal(stateOf(tab({ status: 'idle' }), rec({ busy: true, lastEventAt: NOW - 10000 }), NOW).col, 'running', 'Esc grace');
-  assert.equal(stateOf(tab({ status: 'idle' }), rec({ busy: true, lastEventAt: NOW - 60000 }), NOW).col, 'you', 'past the grace');
+  assert.equal(stateOf(tab({ status: 'idle' }), rec({ busy: true, lastEventAt: NOW - 60000 }), NOW).col, 'ended', 'past the grace');
   const fresh = rec({ lastEventAt: NOW - 5 * 60000, stopAt: 0 });
   const shell = stateOf(tab({ backgroundCommands: true }), fresh, NOW);
   assert.deepEqual([shell.col, shell.line], ['running', 'esperando shell'], 'no turn of its own ended yet');
 });
 
-test('a turn that ended needs you even with background work still counted: the question first, then the plain end', () => {
+test('a turn that ended is over even with background work still counted: the question needs you, the plain end does not', () => {
   const recent = { lastEventAt: NOW - 5 * 60000, stopAt: NOW - 5 * 60000 };
   const asks = stateOf(tab({ backgroundAgents: 1 }), rec({ ...recent, reply: 'Conferi os 21.\n\nPosso encerrar a consulta no MySQL?' }), NOW);
   assert.deepEqual([asks.col, asks.code, asks.red, asks.line], ['you', 'question', true, 'Posso encerrar a consulta no MySQL?']);
   const idle = stateOf(tab({ backgroundAgents: 1, backgroundCommands: true }), rec({ ...recent, reply: 'Lancei a suíte.' }), NOW);
-  assert.deepEqual([idle.col, idle.code, idle.red], ['you', 'turn', false]);
+  assert.deepEqual([idle.col, idle.code, idle.red], ['ended', 'turn', false]);
   assert.equal(stateOf(tab({ backgroundAgents: 1 }), rec({ ...recent, error: { text: 'x', at: NOW } }), NOW).code, 'error');
   assert.equal(stateOf(tab({ status: 'working', backgroundAgents: 1 }), rec({ ...recent, busy: true }), NOW).col, 'running', 'its own turn is on');
   const esc = rec({ reply: 'Posso seguir?', stopAt: NOW - HOUR, promptAt: NOW - 5 * 60000, turnAt: NOW - 5 * 60000, lastEventAt: NOW - 1000, busy: true });
   assert.deepEqual([stateOf(tab({ backgroundAgents: 1 }), esc, NOW).line], ['esperando 1 agente'], 'an answered question does not come back after Esc');
-  assert.equal(stateOf(tab(), esc, NOW).col, 'you', "a subagent's hook does not stretch the Esc grace");
+  assert.equal(stateOf(tab(), esc, NOW).code, 'question', "a subagent's hook does not stretch the Esc grace");
   const open = rec({ prs: [pr(1, 'OPEN', { own: true })], lastEventAt: NOW - 2 * HOUR, stopAt: NOW - 2 * HOUR });
   assert.equal(stateOf(tab({ backgroundAgents: 1 }), open, NOW).code, 'silent', 'a stuck agent beats an open PR');
   const stuck = stateOf(tab({ backgroundAgents: 2 }), rec({ lastEventAt: NOW - 2 * HOUR }), NOW);
@@ -140,6 +141,39 @@ test('needsYouOf finds the question past the list of options, and ignores a "nã
   assert.equal(needsYouOf('Pronto.\n\nQual prefere?\n- A\n- B'), 'Qual prefere?');
   assert.equal(needsYouOf('Não preciso de nada, terminei.'), '');
   assert.equal(needsYouOf('O arquivo `a?b` existe.'), '');
+});
+
+test('needsYouOf finds what the end of a reply asks: a question before the last sentence, or the turn handed over without one', () => {
+  for (const [reply, ask] of [
+    ['O CI passou. Posso fazer o merge? Depois repito o teste.', 'Posso fazer o merge?'],
+    ['Pronto.\n\nQual das duas cores?\n\nO print está em /tmp/a.png.', 'Qual das duas cores?'],
+    ['Está tudo no PR.\n\nA vez é sua: mergear o #9.', 'A vez é sua: mergear o #9.'],
+    ['O rascunho espera o seu OK.', 'O rascunho espera o seu OK.'],
+    ['Reinicie o app. Quando o ícone voltar, me avise.', 'Quando o ícone voltar, me avise.'],
+    ['The draft is waiting for your approval.', 'The draft is waiting for your approval.'],
+    ['Posso mergear o "fix"?', 'Posso mergear o "fix"?'],
+    ['Posso apagar as duas (a de 2024 e a de 2025)?', 'Posso apagar as duas (a de 2024 e a de 2025)?'],
+    ['Se estiver ok, me avisa que eu mergeio.', 'Se estiver ok, me avisa que eu mergeio.'],
+    ['Não mergeei porque está com você a decisão.', 'Não mergeei porque está com você a decisão.'],
+  ])
+    assert.equal(needsYouOf(reply), ask, reply);
+});
+
+test('needsYouOf leaves out what is not asked now: a quote, an "if it fails", a promise to wait, a courtesy, a question far above', () => {
+  for (const reply of [
+    'Respondi o comentário dele ("quando foi isso?") na tarefa.',
+    'Mandei imprimir. Se travar de novo, me avisa.',
+    'A suíte está rodando. Não faço o deploy sem o seu OK.',
+    "Tests are running. I won't merge without your OK.",
+    'Tudo no ar. Qualquer coisa me avisa.',
+    'Não está com você, já mergeei.',
+    'Nada está esperando você.',
+    'Troquei o texto do botão para "me avise".',
+    'O log me diz que o cache expirou.',
+    'Por que falhava? O cache expirava antes do login.\nCorrigi, mergeei e o deploy está no ar.',
+    `Por que caiu? Faltou memória.\n\n${'O limite subiu e os pods voltaram. '.repeat(25)}`,
+  ])
+    assert.equal(needsYouOf(reply), '', reply);
 });
 
 test('a PR merged before the conversation began is a reference: it neither counts nor blocks the proof', () => {

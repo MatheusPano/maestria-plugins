@@ -113,10 +113,45 @@ widget Lane = Padding(
               },
               ...for c in args.col.cards:
                 Card(c: c),
+              switch args.col.fold.show {
+                true: Fold(fold: args.col.fold),
+                default: SizedBox(),
+              },
+              ...for c in args.col.fold.cards:
+                Card(c: c),
             ],
           ),
         ),
       ),
+    ],
+  ),
+);
+
+// The turns that only ended, folded into one line under "precisa de você", and how many old tabs are off the board.
+widget Fold = Padding(
+  padding: [0.0, 2.0, 0.0, 8.0],
+  child: Column(
+    crossAxisAlignment: "stretch",
+    children: [
+      Pressable(
+        radius: 6.0,
+        hoverColor: data.theme.hover,
+        onTap: event "act" { a: args.fold.act },
+        child: Padding(
+          padding: [4.0, 5.0, 4.0, 5.0],
+          child: Row(
+            children: [
+              Expanded(child: Text(text: args.fold.label, maxLines: 1, overflow: "ellipsis", style: { fontSize: 12.0, color: data.theme.dim })),
+              SizedBox(width: 6.0),
+              Text(text: args.fold.toggle, style: { fontSize: 11.0, color: data.theme.faint }),
+            ],
+          ),
+        ),
+      ),
+      switch args.fold.hasStale {
+        true: Padding(padding: [4.0, 2.0, 4.0, 0.0], child: Text(text: args.fold.stale, style: { fontSize: 11.0, color: data.theme.faint })),
+        default: SizedBox(),
+      },
     ],
   ),
 );

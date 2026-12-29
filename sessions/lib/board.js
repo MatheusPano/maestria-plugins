@@ -1,9 +1,10 @@
 'use strict';
 // The board (ADR-0014): one pass over the open tabs gives every session one state, and the panel, the sidebar and
-// sessions_list all read that pass. Three columns: precisa de você, rodando, feito (today and whatever is not seen yet, or a past day).
+// sessions_list all read that pass. Three columns: precisa de você (with the turns that only ended folded under it),
+// rodando, feito (today and whatever is not seen yet, or a past day).
 
 const { colorOf, bare, isOpen } = require('./links');
-const { stateOf, behindText, behindOf, summaryOf, prNumber, ownedPrs, PROMPT } = require('./state');
+const { stateOf, behindText, behindOf, summaryOf, prNumber, ownedPrs, heldOpen, PROMPT } = require('./state');
 const { dayOf } = require('./store');
 
 const hex = (h) => 0xff000000 + parseInt(String(h).replace('#', ''), 16);
@@ -37,7 +38,18 @@ function rootOf(links, tabId, sessionId) {
   return key ? links.rootOf(key) : null;
 }
 
-/** Every open Claude tab with its record and state: [{ s, r, st, key, root, manager }]. */
+/** A tab stopped this long leaves the board (ADR-0017): it stays open, one click away in the sidebar. */
+const STALE_MS = 7 * 24 * 3600 * 1000;
+/** When the tab was last used: its turn over, a prompt sent (even one cancelled) or a done reopened. */
+const usedAt = (r, st) => Math.max(st.since, (r && r.promptAt) || 0, ...((r && r.past) || []).map((d) => d.reopenedAt || 0));
+/** Old and asking for nothing that lasts: a prompt in the tab, an open PR of its own and background work keep it, however old. */
+function staleOf(s, r, st, now) {
+  if (st.col !== 'ended' && st.col !== 'you') return false;
+  if (st.code === 'prompt' || behindOf(s) || heldOpen(r, s.branch)) return false;
+  return st.since > 0 && now - usedAt(r, st) > STALE_MS;
+}
+
+/** Every open Claude tab with its record and state: [{ s, r, st, stale, key, root, manager }]. */
 function look(links, sessions, store, now = Date.now()) {
   const out = [];
   for (const s of sessions) {
@@ -45,16 +57,17 @@ function look(links, sessions, store, now = Date.now()) {
     const r = s.sessionId ? store.get(s.sessionId) : null;
     const key = links.byTab(s.id);
     const node = key ? links.nodes[key] : null;
-    out.push({ s, r, st: stateOf(s, r, now), key, root: key ? links.rootOf(key) : null, manager: Boolean(node && node.manager) });
+    const st = stateOf(s, r, now);
+    out.push({ s, r, st, stale: staleOf(s, r, st, now), key, root: key ? links.rootOf(key) : null, manager: Boolean(node && node.manager) });
   }
   return out;
 }
 
-/** A manager is on the board only when it works, has background work or asks you something: its idle tab lives in the header. */
-const onBoard = (e) => !e.manager || e.st.col === 'running' || behindOf(e.s) || (e.st.col === 'you' && e.st.red);
+/** It asks William something: a card in "precisa de você" and one more on the red counts. */
+const asks = (e) => e.st.col === 'you' && !e.stale;
 
-const TONE = { you: 'yellow', running: 'accent', done: 'green' };
-const toneOf = (st) => (st.col === 'you' && st.red ? 'red' : TONE[st.col]);
+const TONE = { you: 'red', running: 'accent', ended: 'faint', done: 'green' };
+const toneOf = (e) => (e.stale ? 'faint' : TONE[e.st.col]);
 
 /** The small facts under the state: background work, images, PRs, task. */
 function chipsOf(s, r, sid) {
@@ -101,13 +114,15 @@ function cardOf(e, ui, now) {
   const asked = r ? r.asked || r.brief : '';
   const prompt = s.needsYou || PROMPT.has(s.status);
   const writing = Boolean(ui.writing && ui.writing[sid]);
-  const showInput = !prompt && (st.col === 'you' || writing);
+  const showInput = !prompt && (st.col === 'you' || st.col === 'ended' || writing);
   const menu = [
     ...(st.code === 'continue' ? [{ action: `continue:${sid}`, label: 'continuar', icon: 'play' }] : []),
     ...(st.col === 'done'
       ? [...seenItem(r), { action: `reopen:${sid}`, label: 'reabrir', icon: 'undo' }]
       : [{ action: `done:${sid}`, label: 'marcar como feito', icon: 'check' }]),
-    ...(st.col !== 'you' ? [{ action: `write:${sid}`, label: writing ? 'esconder a mensagem' : 'mandar mensagem', icon: 'edit' }] : []),
+    ...(st.col === 'running' || st.col === 'done'
+      ? [{ action: `write:${sid}`, label: writing ? 'esconder a mensagem' : 'mandar mensagem', icon: 'edit' }]
+      : []),
     { action: `close:${sid}`, label: 'fechar a aba', icon: 'clear', red: true },
   ];
   return {
@@ -118,7 +133,7 @@ function cardOf(e, ui, now) {
     asked: asked || '',
     hasAsked: Boolean(asked),
     line: st.line,
-    tone: toneOf(st),
+    tone: toneOf(e),
     age: ago(st.since, now),
     ...NO_SUMMARY,
     ...(st.col === 'done' && r && r.done ? endingOf(r, r.done, now) : {}),
@@ -164,20 +179,39 @@ function doneCardOf({ record: r, done, current }, open, now) {
 /** The flags the library switches on: rfw has no test for an empty list. */
 const flagged = (c) => ({ ...c, hasChips: c.chips.length > 0, hasMenu: c.menu.length > 0 });
 
-const byRed = (a, b) => Number(b.st.red) - Number(a.st.red) || (b.st.since || 0) - (a.st.since || 0);
+const byNewest = (a, b) => (b.st.since || 0) - (a.st.since || 0);
+const byManager = (a, b) => Number(b.manager) - Number(a.manager) || byNewest(a, b);
+
+const NO_FOLD = { show: false, label: '', toggle: '', act: '', hasStale: false, stale: '', cards: [] };
+
+/** The line under "precisa de você": how many only ended their turn, their cards once open, and how many tabs are too old to show. */
+function foldOf(ended, stale, ui, now) {
+  if (!ended.length && !stale) return NO_FOLD;
+  return {
+    show: true,
+    label: ended.length === 1 ? '1 terminou sem pedir nada' : `${ended.length || 'nenhuma'} ${ended.length ? 'terminaram' : 'terminou'} sem pedir nada`,
+    toggle: ui.ended ? 'esconder' : 'mostrar',
+    act: 'ended:',
+    hasStale: stale > 0,
+    stale: stale ? `${stale} ${stale === 1 ? 'parada' : 'paradas'} há mais de 7 dias, só na lateral` : '',
+    cards: ui.ended ? ended.map((e) => flagged(cardOf(e, ui, now))) : [],
+  };
+}
 
 /**
  * The panel's data: the manager chips, the three columns and the editor state. [ui]: { filter (a root key), day
- * (a past day, or null for today), writing, clears }.
+ * (a past day, or null for today), ended (the folded group is open), writing, clears }.
  */
 function panel(links, sessions, store, ui = {}, now = Date.now()) {
   const all = look(links, sessions, store, now);
   const managers = rootManagers(links).filter(({ node }) => node.manager || links.children(links.byTab(node.tabId) || '').length);
   const filter = ui.filter && links.nodes[ui.filter] ? ui.filter : null;
   const inView = (root) => !filter || root === filter;
-  const shown = all.filter((e) => onBoard(e) && inView(e.root));
-  const you = shown.filter((e) => e.st.col === 'you').sort(byRed);
-  const running = shown.filter((e) => e.st.col === 'running').sort((a, b) => (b.st.since || 0) - (a.st.since || 0));
+  const inTree = all.filter((e) => inView(e.root));
+  const shown = inTree.filter((e) => !e.stale);
+  const you = shown.filter(asks).sort(byNewest);
+  const ended = shown.filter((e) => e.st.col === 'ended').sort(byManager);
+  const running = shown.filter((e) => e.st.col === 'running').sort(byNewest);
   const today = dayOf(now);
   const day = ui.day && ui.day < today ? ui.day : today;
   const openBySid = new Map(all.filter((e) => e.s.sessionId).map((e) => [e.s.sessionId, e]));
@@ -194,7 +228,7 @@ function panel(links, sessions, store, ui = {}, now = Date.now()) {
   const fresh = day === today ? shown.filter((e) => e.st.code === 'proof').map((e) => flagged(cardOf(e, ui, now))) : [];
   dones.unshift(...fresh);
   const earlier = store.daysBefore(day)[0] || null;
-  const red = (key) => all.filter((e) => e.root === key && e.st.col === 'you' && e.st.red).length;
+  const red = (key) => all.filter((e) => e.root === key && asks(e)).length;
   const boss = filter ? links.nodes[filter] : null;
   const bossOpen = boss && sessions.some((s) => s.id === boss.tabId && isOpen(s));
   return {
@@ -224,9 +258,10 @@ function panel(links, sessions, store, ui = {}, now = Date.now()) {
         id: 'you',
         title: 'precisa de você',
         count: String(you.length),
-        tone: you.some((e) => e.st.red) ? 'red' : 'faint',
+        tone: you.length ? 'red' : 'faint',
         cards: you.map((e) => flagged(cardOf(e, ui, now))),
         empty: 'nada esperando você',
+        fold: foldOf(ended, inTree.length - shown.length, ui, now),
         nav: false,
       },
       {
@@ -236,6 +271,7 @@ function panel(links, sessions, store, ui = {}, now = Date.now()) {
         tone: 'accent',
         cards: running.map((e) => flagged(cardOf(e, ui, now))),
         empty: 'nada rodando',
+        fold: NO_FOLD,
         nav: false,
       },
       {
@@ -244,6 +280,7 @@ function panel(links, sessions, store, ui = {}, now = Date.now()) {
         count: String(dones.length),
         tone: 'green',
         cards: dones,
+        fold: NO_FOLD,
         empty: day === today ? 'nada feito hoje ainda' : 'nada feito nesse dia',
         nav: true,
         prev: 'day:prev',
@@ -255,7 +292,7 @@ function panel(links, sessions, store, ui = {}, now = Date.now()) {
   };
 }
 
-const DOT = { red: '#E5534B', yellow: '#EEC05A', accent: '#4FA3F7', green: '#6CC483', faint: GREY };
+const DOT = { red: '#E5534B', accent: '#4FA3F7', green: '#6CC483', faint: GREY };
 
 function sessionItem(links, e, depth, now) {
   const { s, st, key } = e;
@@ -264,12 +301,12 @@ function sessionItem(links, e, depth, now) {
   return {
     title: bare(s.title) || s.id,
     subtitle: st.line,
-    subtitleTone: st.red ? undefined : 'faint',
-    avatar: { plain: true, icon: 'dot', color: DOT[toneOf(st)], size: 16 },
+    subtitleTone: asks(e) ? undefined : 'faint',
+    avatar: { plain: true, icon: 'dot', color: DOT[toneOf(e)], size: 16 },
     indent: depth,
-    dim: st.col === 'done',
+    dim: st.col === 'done' || e.stale,
     meta: st.col === 'done' ? undefined : ago(st.since, now) || undefined,
-    metaTone: st.red ? 'red' : undefined,
+    metaTone: asks(e) ? 'red' : undefined,
     action: `go:${s.id}`,
     menu: [
       ...(st.col === 'done'
@@ -295,8 +332,8 @@ function sessionItem(links, e, depth, now) {
   };
 }
 
-const RANK = { red: 0, yellow: 1, accent: 2, green: 3 };
-const rank = (e) => RANK[toneOf(e.st)];
+const RANK = { red: 0, accent: 1, faint: 2, green: 3 };
+const rank = (e) => RANK[toneOf(e)];
 
 /** The sidebar: each manager with its sessions (red first, then the rest, running, done), then the loose ones. */
 function sidebar(links, sessions, store, now = Date.now()) {
@@ -313,15 +350,15 @@ function sidebar(links, sessions, store, now = Date.now()) {
         .slice(1)
         .map((k) => byKey.get(k))
         .filter(Boolean);
-      const red = under.filter((x) => x.st.col === 'you' && x.st.red).length;
+      const red = under.filter(asks).length;
       const parts = [
         red && `${red} precisa${red > 1 ? 'm' : ''} de você`,
         under.filter((x) => x.st.col === 'running').length && `${under.filter((x) => x.st.col === 'running').length} rodando`,
       ].filter(Boolean);
       items.push({
         title: bare(e ? e.s.title : node.name) || node.name,
-        subtitle: e ? (e.st.col === 'you' && e.st.red ? e.st.line : parts.join(' · ') || 'parado') : 'aba fechada',
-        subtitleTone: red || (e && e.st.red) ? 'red' : 'faint',
+        subtitle: e ? (asks(e) ? e.st.line : parts.join(' · ') || 'parado') : 'aba fechada',
+        subtitleTone: red || (e && asks(e)) ? 'red' : 'faint',
         avatar: { plain: true, icon: 'dot', color: colorOf(node.color).hex, size: 18 },
         strong: true,
         indent: depth,
@@ -343,7 +380,7 @@ function sidebar(links, sessions, store, now = Date.now()) {
   };
   for (const k of links.roots()) walk(k, 0);
   const loose = all.filter((e) => !e.key).sort((a, b) => rank(a) - rank(b));
-  const red = all.filter((e) => onBoard(e) && e.st.col === 'you' && e.st.red).length;
+  const red = all.filter(asks).length;
   const blocks = [
     {
       type: 'header',
@@ -362,4 +399,4 @@ function sidebar(links, sessions, store, now = Date.now()) {
   return { blocks, badge: red ? String(red) : '' };
 }
 
-module.exports = { look, panel, sidebar, onBoard, ago, rootOf, ending };
+module.exports = { look, panel, sidebar, ago, rootOf, ending };

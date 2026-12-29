@@ -124,19 +124,20 @@ test('a conversation cut mid-turn needs you with "continuar"; a clean restored o
   const r = new Revival({ request: async () => ({}), list: async () => [], midTurn: (s) => s.sessionId === 'busy' });
   const fresh = () => [parked('busy', { hibernated: false, status: 'idle' }), parked('calm', { hibernated: false, status: 'idle' })];
   const sessions = r.mark(fresh());
-  const cols = panel(links, sessions, { ...store, doneOn: () => [], unseen: () => [], daysBefore: () => [] }, {}, BOOT + MIN).cols;
-  const you = cols.find((c) => c.id === 'you').cards;
+  const ui = { ended: true };
+  const cols = panel(links, sessions, { ...store, doneOn: () => [], unseen: () => [], daysBefore: () => [] }, ui, BOOT + MIN).cols;
+  const { cards: you, fold } = cols.find((c) => c.id === 'you');
   const busy = you.find((c) => c.title === 'busy');
   assert.match(busy.line, /continuar\?$/);
   assert.ok(busy.menu.some((m) => m.action === 'continue:busy'));
-  assert.ok(!you.find((c) => c.title === 'calm').menu.some((m) => m.action.startsWith('continue')));
+  assert.ok(!fold.cards.find((c) => c.title === 'calm').menu.some((m) => m.action.startsWith('continue')));
   r.drop('tab-busy');
   const after = panel(
     links,
     r.mark(fresh()),
     { ...store, get: (sid) => ({ ...store.get(sid), busy: false }), doneOn: () => [], unseen: () => [], daysBefore: () => [] },
-    {},
+    ui,
     BOOT + MIN,
   );
-  assert.doesNotMatch(after.cols[0].cards.find((c) => c.title === 'busy').line, /continuar/);
+  assert.doesNotMatch(after.cols[0].fold.cards.find((c) => c.title === 'busy').line, /continuar/);
 });

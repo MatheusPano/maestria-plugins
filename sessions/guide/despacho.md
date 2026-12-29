@@ -8,3 +8,4 @@
   infra com backup do valor antigo; comentar e finalizar no Wiboor as próprias tarefas com relato curto), verifica e
   documenta. Nunca escreva "sem OK, comando por comando". Pedir OK só para o irreversível ou destrutivo, o que custa
   dinheiro e mensagem para gente de fora.
+- Peça no brief: se precisar do William, a sessão termina a resposta com uma pergunta direta na última linha. É o que o painel lê.
