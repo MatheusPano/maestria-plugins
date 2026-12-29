@@ -20,12 +20,11 @@ test('one screen, three columns, every session in exactly one of them', () => {
     ],
   );
   const [you, running, done] = p.cols;
-  assert.deepEqual(titles(you), ['prompt', 'question', 'pr', 'turn', 'solta'], 'red first, then the rest, newest first');
+  assert.deepEqual(titles(you), ['prompt', 'question', 'pr'], 'only what asks him something');
   assert.deepEqual(titles(running), ['running']);
   assert.deepEqual(titles(done), ['proof', 'mine', 'fechada', 'não vista'], 'the proof found now, then by when, then the unseen ones of earlier days');
   const all = p.cols.flatMap((c) => c.cards.map((x) => x.title));
   assert.equal(new Set(all).size, all.length, 'no session twice');
-  assert.ok(!all.includes('tarefas'), 'an idle manager lives in the header, not on the board');
   assert.ok(!all.includes('zsh'));
 });
 
@@ -52,7 +51,9 @@ test('the card: what you asked, the state in one line, and the small facts', () 
   assert.deepEqual([q.line, q.tone], ['Qual você prefere, CSV ou JSON?', 'red']);
   const prompt = you.cards.find((c) => c.title === 'prompt');
   assert.deepEqual([prompt.line, prompt.showInput], ['permissão na aba', false], 'a prompt is answered in the tab');
-  assert.equal(you.cards.find((c) => c.title === 'turn').hint, '↵ roda os testes de novo e me diga o resultado completo');
+  const [turn] = panel(links, sessions, store, { ended: true }, NOW).cols[0].fold.cards.filter((c) => c.title === 'turn');
+  assert.deepEqual([turn.tone, turn.showInput, turn.menu.map((m) => m.action)], ['faint', true, ['done:turn', 'close:turn']]);
+  assert.equal(turn.hint, '↵ roda os testes de novo e me diga o resultado completo');
   const run = running.cards[0];
   assert.deepEqual([run.line, run.tone, run.showInput, run.age], ['npm run check', 'accent', false, '5 min']);
   assert.deepEqual(run.chips[0], { icon: 'terminal', label: '1 agente + shell', act: 'go:running', tone: 'accent' });
@@ -67,8 +68,6 @@ test('a turn that ended with a question keeps its agent chip in "precisa de voc�
   assert.deepEqual(titles(running), ['running']);
   const card = you.cards.find((c) => c.title === 'question');
   assert.deepEqual([card.line, card.chips[0].label], ['Qual você prefere, CSV ou JSON?', '1 agente']);
-  sessions.find((s) => s.id === 'g').backgroundAgents = 1;
-  assert.ok(titles(panel(links, sessions, store, {}, NOW).cols[0]).includes('tarefas'), 'a manager with an agent running stays on the board');
 });
 
 test('feito: an open done goes to its tab, a closed one resumes; an earlier day shows its dones, with the way back', () => {
@@ -126,8 +125,9 @@ test('the manager chips filter the board to one tree, with its tab and its menu'
   assert.deepEqual([one.boss.show, one.boss.go, one.boss.menu.map((m) => m.action)], [true, 'go:g', [`mrename:${g}`, `mrelease:${g}`]]);
 });
 
-test('a manager that asks you something or works is on the board', () => {
+test('a manager is always on the board: in the column when it asks you something, else in the group of the ended', () => {
   const { links, sessions, store } = cases();
+  assert.equal(panel(links, sessions, store, { ended: true }, NOW).cols[0].fold.cards[0].title, 'tarefas', 'managers first');
   store.records.g.reply = 'Despachei. Posso reiniciar o plugin?';
   assert.ok(titles(panel(links, sessions, store, {}, NOW).cols[0]).includes('tarefas'));
 });
@@ -148,8 +148,8 @@ test('the sidebar: the tree with each state, the loose sessions below, and the r
       ['prompt', 1],
       ['question', 1],
       ['pr', 1],
-      ['turn', 1],
       ['running', 1],
+      ['turn', 1],
       ['proof', 1],
       ['mine', 1],
     ],
@@ -160,4 +160,54 @@ test('the sidebar: the tree with each state, the loose sessions below, and the r
   assert.deepEqual([section.text, loose.items[0].title], ['outras sessões', 'solta']);
   assert.ok(loose.items[0].menu.some((m) => m.action === 'manager:loose'));
   assert.ok(loose.items[0].menu.find((m) => m.label === 'ligar ao gerente').children.some((c) => c.action === `link:${g}:loose`));
+});
+
+test('the sessions that only ended their turn are counted in one folded line, and open with a click', () => {
+  const { links, sessions, store } = cases();
+  const at = (ui) => panel(links, sessions, store, ui, NOW).cols[0];
+  const closed = at({});
+  assert.deepEqual([closed.count, closed.tone], ['3', 'red']);
+  assert.deepEqual([closed.fold.show, closed.fold.label, closed.fold.toggle, closed.fold.act], [true, '3 terminaram sem pedir nada', 'mostrar', 'ended:']);
+  assert.deepEqual(closed.fold.cards, []);
+  const open = at({ ended: true });
+  assert.deepEqual([open.count, open.fold.toggle, titles(open.fold)], ['3', 'esconder', ['tarefas', 'turn', 'solta']]);
+  const alone = panel(links, [sessions.find((s) => s.id === 'turn')], store, {}, NOW).cols[0];
+  assert.deepEqual([alone.count, alone.tone, alone.fold.label], ['0', 'faint', '1 terminou sem pedir nada']);
+  assert.equal(panel(links, [], store, {}, NOW).cols[0].fold.show, false);
+});
+
+test('a tab stopped for over 7 days leaves the board and the counts, and says so; an open PR, a prompt or background work keeps it', () => {
+  const { links, sessions, store } = cases();
+  const old = NOW - 8 * 24 * HOUR;
+  for (const id of ['prompt', 'question', 'pr', 'turn', 'loose']) Object.assign(store.records[id], { lastEventAt: old, stopAt: old });
+  sessions.find((s) => s.id === 'loose').backgroundCommands = true;
+  const [you] = panel(links, sessions, store, { ended: true }, NOW).cols;
+  assert.deepEqual(titles(you), ['prompt', 'pr']);
+  assert.deepEqual(titles(you.fold), ['tarefas', 'solta']);
+  assert.equal(you.fold.stale, '2 paradas há mais de 7 dias, só na lateral');
+  const side = sidebar(links, sessions, store, NOW);
+  assert.equal(side.badge, '2');
+  const items = side.blocks[1].items;
+  assert.deepEqual([items[0].subtitle, items[0].meta], ['2 precisam de você · 1 rodando', '2']);
+  const question = items.find((i) => i.title === 'question');
+  assert.deepEqual([question.dim, question.metaTone, question.action], [true, undefined, 'go:question'], 'still one click away');
+  store.records.turn.stopAt = store.records.turn.lastEventAt = NOW - 6 * 24 * HOUR;
+  assert.ok(titles(panel(links, sessions, store, { ended: true }, NOW).cols[0].fold).includes('turn'));
+});
+
+test('an old tab stays on the board with an open PR behind its question, a prompt sent since, or a done just reopened', () => {
+  const { links, sessions, store } = cases();
+  const old = NOW - 8 * 24 * HOUR;
+  for (const id of ['question', 'pr', 'turn', 'loose']) Object.assign(store.records[id], { lastEventAt: old, stopAt: old });
+  store.records.pr.reply = 'Posso mergear?';
+  store.records.turn.promptAt = NOW - HOUR;
+  store.records.loose.past = [{ at: old, by: 'you', text: 'x', reopenedAt: NOW - HOUR }];
+  const [you] = panel(links, sessions, store, { ended: true }, NOW).cols;
+  assert.deepEqual(
+    [titles(you), titles(you.fold)].map((x) => x.sort()),
+    [
+      ['pr', 'prompt'],
+      ['solta', 'tarefas', 'turn'],
+    ],
+  );
 });

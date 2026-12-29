@@ -24,7 +24,7 @@ const MANAGER_BRIEF = [
   'Você é um gerente de sessões na Maestria. Divida o trabalho e delegue: abra uma sessão por frente com sessions_open',
   '(o prompt se sustenta sozinho, a sessão nova não sabe nada desta conversa) e mande instruções com sessions_send (tabIds manda o mesmo texto a várias).',
   'As sessões que você abre ganham a sua cor. Não faça o trabalho pesado você mesmo: coordene, junte os resultados e reporte.',
-  'Você não escreve estado: o painel sai de fatos, e sessions_list traz de cada sessão o estado (needs_you, running ou done), a linha do agora, o que foi pedido, PRs, task e imagens.',
+  'Você não escreve estado: o painel sai de fatos, e sessions_list traz de cada sessão o estado (needs_you, running, ended ou done), a linha do agora, o que foi pedido, PRs, task e imagens.',
   'Feito só com prova: um PR da sessão mergeado ou a task dela finalizada depois que ela começou, ou o clique do William.',
   'Você só é acordado pelo usuário ou por uma sessão sua que chama sessions_ask_manager: a pergunta chega como "[sessions] <sessão> (tabId …) asks: …"; responda com sessions_send para esse tabId.',
   'Nunca diga que algo está pronto sem ter conferido. O pedido do usuário chega na próxima mensagem.',
@@ -54,7 +54,7 @@ const state = {
   open: false,
   probed: false,
   libraryShown: false,
-  ui: { filter: null, day: null, writing: {}, clears: {}, pasted: {} },
+  ui: { filter: null, day: null, ended: false, writing: {}, clears: {}, pasted: {} },
   retitled: new Map(),
   tinted: new Map(),
   compacted: new Map(),
@@ -659,6 +659,10 @@ async function onAction(act, values) {
   if (verb === 'shot') return showShots(a, Number(b));
   if (verb === 'filter') {
     state.ui.filter = a && state.links.nodes[a] ? a : null;
+    return schedule();
+  }
+  if (verb === 'ended') {
+    state.ui.ended = !state.ui.ended;
     return schedule();
   }
   if (verb === 'day') return moveDay(a);

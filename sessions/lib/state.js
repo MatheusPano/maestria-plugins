@@ -1,5 +1,5 @@
 'use strict';
-// The one state of a session, from facts only (ADR-0014): precisa de você, rodando or feito. Feito needs proof: a PR
+// The one state of a session, from facts only (ADR-0014, ADR-0017): precisa de você, rodando, terminou or feito. Feito needs proof: a PR
 // of its own merged, or a Wiboor task it started finished, after the conversation began; or William's click.
 
 const RESTING = new Set(['ready', 'idle']);
@@ -160,14 +160,16 @@ const cutOf = (s, r) => Boolean(s && s.hibernated && r && r.busy);
 
 const WAITS = { waitingAnswer: 'pergunta na aba', waitingPermission: 'permissão na aba' };
 
-const you = (code, line, since, red = false) => ({ col: 'you', code, line, since: since || 0, red });
+const you = (code, line, since) => ({ col: 'you', code, line, since: since || 0, red: true });
+/** The turn is over and nothing is asked of William: no proof of done either. */
+const over = (code, line, since) => ({ col: 'ended', code, line, since: since || 0, red: false });
 
 const works = (line, r) => ({ col: 'running', code: 'running', line, since: (r && (r.promptAt || r.lastEventAt)) || 0, red: false });
 
 /**
  * Where the open tab [s] (a sessions.list entry, with `interrupted` from lib/revive) of the record [r] goes: col 'you',
- * 'running' or 'done', with the one-line state, its code and since when. Code 'proof' is a done the caller records.
- * A turn that ended needs you even with background work still counted; a done waits for it (ADR-0016).
+ * 'running', 'ended' or 'done', with the one-line state, its code and since when. Code 'proof' is a done the caller records.
+ * A turn that ended is over even with background work still counted; a done waits for it (ADR-0016).
  */
 function stateOf(s, r, now = Date.now()) {
   const last = (r && r.lastEventAt) || 0;
@@ -177,7 +179,6 @@ function stateOf(s, r, now = Date.now()) {
       'prompt',
       (s.blocked && `rodar mesmo assim? ${s.blocked}`) || WAITS[s.status] || `esperando você na aba${s.statusLabel ? ` (${s.statusLabel})` : ''}`,
       last || now,
-      true,
     );
   if (running(s) || hooksOpen(s, r, now)) return works((r && r.busy && r.lastTool) || 'pensando', r);
   const rest = restOf(s, r, now);
@@ -185,8 +186,8 @@ function stateOf(s, r, now = Date.now()) {
   const ended = Boolean(r && r.stopAt) && r.stopAt >= (r.promptAt || 0);
   if (ended && rest.red && rest.code !== 'pr') return rest;
   const quiet = r && last ? now - last : 0;
-  if (agentsOf(s) && quiet > SILENT_BEHIND) return you('silent', `${behindText(s)} sem sinal há ${Math.floor(quiet / 3600000)} h`, last, true);
-  return (ended && rest.col === 'you') || quiet > SILENT_BEHIND ? rest : works(`esperando ${behindText(s)}`, r);
+  if (agentsOf(s) && quiet > SILENT_BEHIND) return you('silent', `${behindText(s)} sem sinal há ${Math.floor(quiet / 3600000)} h`, last);
+  return (ended && rest.col !== 'done') || quiet > SILENT_BEHIND ? rest : works(`esperando ${behindText(s)}`, r);
 }
 
 /** The state of a tab whose turn is over, background work aside. */
@@ -198,16 +199,16 @@ function restOf(s, r, now) {
   const marked = Boolean(r && r.done && r.done.by === 'you');
   const reopened = (!marked && heldOpen(r, s.branch)) || s.interrupted || cutOf(s, r) || (later && (r.error || needsYouOf(r.reply)));
   if (r && r.done && !reopened) return { col: 'done', code: r.done.by === 'you' ? 'you' : 'fact', line: r.done.text, since: r.done.at, red: false };
-  if (s.interrupted) return you('continue', s.interrupted.text, s.interrupted.at, true);
-  if (cutOf(s, r)) return you('continue', 'hibernou no meio do turno — continuar?', last, true);
-  if (r && r.error) return you('error', r.error.text ? `erro: ${r.error.text}` : 'o turno terminou com erro', r.error.at || since, true);
+  if (s.interrupted) return you('continue', s.interrupted.text, s.interrupted.at);
+  if (cutOf(s, r)) return you('continue', 'hibernou no meio do turno — continuar?', last);
+  if (r && r.error) return you('error', r.error.text ? `erro: ${r.error.text}` : 'o turno terminou com erro', r.error.at || since);
   const ask = needsYouOf(r && r.reply);
-  if (ask) return you('question', ask, since, true);
+  if (ask) return you('question', ask, since);
   const proof = proofOf(r, s.branch);
   if (proof) return { col: 'done', code: 'proof', line: proof.text, since: now, red: false, proof };
-  if (open.length) return you('pr', `PR ${prNumber(open[open.length - 1].url)} aberto: revisar e mergear`, since, true);
-  if (r && r.reply) return you('turn', `terminou: ${cut(r.reply, 160)}`, since);
-  return you('idle', r && (r.asked || r.brief) ? 'terminou o turno' : 'esperando o primeiro pedido', since);
+  if (open.length) return you('pr', `PR ${prNumber(open[open.length - 1].url)} aberto: revisar e mergear`, since);
+  if (r && r.reply) return over('turn', `terminou: ${cut(r.reply, 160)}`, since);
+  return over('idle', r && (r.asked || r.brief) ? 'terminou o turno' : 'esperando o primeiro pedido', since);
 }
 
 module.exports = {

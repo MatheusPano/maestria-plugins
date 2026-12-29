@@ -44,7 +44,7 @@ const { dayOf } = require('../lib/store');
 /** Today's board, with the box open on a running card, plus the "feito" column of an earlier day. */
 const board = () => {
   const { links, sessions, store } = cases();
-  const today = panel(links, sessions, store, { writing: { running: true } }, NOW);
+  const today = panel(links, sessions, store, { writing: { running: true }, ended: true }, NOW);
   const past = panel(links, sessions, store, { day: dayOf(NOW - 26 * 3600 * 1000) }, NOW).cols[2];
   return { ...today, cols: [...today.cols, { ...past, id: 'past' }] };
 };
@@ -54,6 +54,7 @@ const lanes = () => {
   const p = board();
   return [
     ...p.cols.flatMap((col) => col.cards.map((c) => ({ name: `${col.id} ${c.title}`, col: { ...col, cards: [c], count: '1' }, card: c }))),
+    ...p.cols[0].fold.cards.map((c) => ({ name: `ended ${c.title}`, col: { ...p.cols[0], cards: [], fold: { ...p.cols[0].fold, cards: [c] } }, card: c })),
     ...p.cols.map((col) => ({ name: `${col.id} whole`, col })),
   ];
 };
@@ -78,8 +79,8 @@ test('every widget the panel calls is defined in the library or comes with the a
 });
 
 test('the cases cover every card: each state, chips, the box, a done with its tab and one without', () => {
-  const cards = board().cols.flatMap((c) => c.cards);
-  assert.deepEqual([...new Set(cards.map((c) => c.tone))].sort(), ['accent', 'faint', 'green', 'red', 'yellow']);
+  const cards = board().cols.flatMap((c) => [...c.cards, ...c.fold.cards]);
+  assert.deepEqual([...new Set(cards.map((c) => c.tone))].sort(), ['accent', 'faint', 'green', 'red']);
   assert.ok(cards.some((c) => c.hasSummary && c.hasLeft));
   assert.ok(cards.some((c) => c.hasChips && c.chips.length >= 4));
   assert.ok(cards.some((c) => c.showInput && c.hint.startsWith('↵')));

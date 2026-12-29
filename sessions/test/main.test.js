@@ -209,7 +209,7 @@ test('sessions_list answers with the 4.0 states through the tool call', async ()
   assert.deepEqual(
     list.sessions.map((s) => [s.tabId, s.state]),
     [
-      ['boss', 'needs_you'],
+      ['boss', 'ended'],
       ['kid', 'running'],
     ],
   );

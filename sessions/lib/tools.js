@@ -133,10 +133,10 @@ const clip = (text) => {
   return t.length > TEXT ? `${t.slice(0, TEXT).join('')}…` : t.join('');
 };
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
-const STATES = { you: 'needs_you', running: 'running', done: 'done' };
+const STATES = { you: 'needs_you', running: 'running', ended: 'ended', done: 'done' };
 
 /**
- * What the board shows of the session [s], for the manager: its one state (needs_you, running or done), the state line,
+ * What the board shows of the session [s], for the manager: its one state (needs_you, running, ended or done), the state line,
  * what was asked, the PRs (own: created by it, cited in a prompt to it, or on its branch; only those prove a done),
  * the task and the images; [node] adds the question it asked the manager, if unanswered.
  */
