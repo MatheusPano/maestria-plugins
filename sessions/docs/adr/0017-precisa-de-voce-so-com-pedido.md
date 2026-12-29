@@ -12,3 +12,7 @@ abertas, a maioria dos cartões da coluna só dizia "terminou", e a coluna deixo
 - O **gerente** está sempre no painel: na coluna quando pede algo, em "terminou" quando só parou.
 - Aba parada há mais de **7 dias** sai do painel e das contagens, e a linha diz quantas são. Ela continua aberta e na
   lateral. Ficam, com qualquer idade, a permissão ou pergunta na aba, o PR aberto, o segundo plano vivo e o feito não visto.
+- Como o que não é pedido fica recolhido, um pedido perdido some. O **detector** (`needsYouOf`) lê o fim da resposta, e não
+  só a última frase: uma pergunta em qualquer frase dali, ou a vez passada sem pergunta ("a vez é sua", "espera o seu OK",
+  "me avise quando"). Citação, hipótese ("se travar, me avisa"), promessa ("não faço sem o seu OK") e cortesia não contam.
+  Segue por regra, sem modelo. Ele é medido em finais de turno reais, com metade dos casos fora da vista de quem o ajusta.

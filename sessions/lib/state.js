@@ -50,16 +50,70 @@ function lastAsk(text) {
 const BLOCKED =
   /(?<!\bn[ãa]o )\b(?:preciso (?:d[aoe]s? |que voc[êe])|falta(?:m)? (?:acesso|permiss[ãa]o|a senha|o token|a chave)|(?:estou|estamos|fiquei|ficamos) (?:sem acesso|bloquead[oa]s?)|(?:est[áa]|est[ãa]o|continua|ficou) trancad[oa]s?|aguardo (?:voc[êe]|seu|sua)|depende de voc[êe])/i;
 
+const sentencesOf = (row) => row.split(/(?<=[.!?])\s+/);
+/** The end of a reply: its last rows, up to this many characters. What it asks sits there; a question further up is told, not asked. */
+const TAIL_CHARS = 700;
+function tailOf(text) {
+  const out = [];
+  let n = 0;
+  for (const row of rowsOf(text).reverse()) {
+    if (out.length && n + row.length > TAIL_CHARS) break;
+    n += row.length;
+    out.unshift(row);
+  }
+  return out;
+}
+
+const YOU = 'voc[êe]s?|vc';
+/** It hands the turn over without a question: your OK, your decision, your part, or "tell me when". */
+const YOURS = new RegExp(
+  `(?<![\\p{L}])(?:${[
+    'a vez [ée] sua',
+    '(?:o|um|do|de) seu (?:ok|aval|sim|retorno)',
+    '(?:ok|aval) (?:seu|do william)',
+    'decis(?:[ãa]o|[õo]es) (?:[ée] |s[ãa]o )?suas?',
+    `(?:fica(?:m)?|est[áa]|est[ãa]o|[ée]|s[ãa]o) (?:com (?:${YOU})|na sua m[ãa]o)`,
+    `(?:s[óo]|falta|basta|depende de|esperando|espero|aguardando|aguardo) (?:${YOU})`,
+    '(?:esperando|espero|aguardando|aguardo) (?:o |a )?(?:seu|sua)',
+    `(?:${YOU}) (?:precisa|tem que|ter[áa] que|decide|escolhe)`,
+    `(?:para|pra) (?:${YOU}) (?:decidir|aprovar|confirmar|escolher|testar|validar|revisar)`,
+    `(?:quando|assim que|depois que) (?:${YOU}) (?:confirmar|aprovar|liberar|responder|decidir|escolher|mandar|autorizar|der|disser|testar|terminar)`,
+    '(?<=^|[,;:.)*•–—-] *|(?<![\\p{L}])(?:e|ou|a[íi]|ent[ãa]o|depois|favor|s[óo]|and) )me (?:avis[ae]|diga|diz|fala|fale|mand[ae]|confirm[ae]|pass[ae]|respond[ae])|avise-me',
+    'quer que eu|posso seguir|prefere que',
+    '(?:waiting (?:for|on)|needs?|pending) your (?:ok|approval|go-ahead|decision|reply|input|confirmation|answer)',
+    "(?:let me know|tell me) (?:when|which|if you|how)|once you|you(?:[’']ll)? (?:need|have) to|want me to|should i|i need you",
+  ].join('|')})(?![\\p{L}])`,
+  'iu',
+);
+/** A promise to wait later, or a closing courtesy: neither is asked now. */
+const COURTESY = /qualquer (?:coisa|d[úu]vida)|anything else|(?:sem|s[óo] (?:fa[çc]o )?com) o seu ok|without your ok/i;
+
+/** Words of someone else: a question in them is not asked of you. */
+const QUOTED = /["“][^"”]*["”]|\([^()]*\)|[^"“]*\?["”]/g;
+/** Only if something else happens: nothing waits on you now. "If it is ok" is a request for your OK. */
+const IN_CASE =
+  /^(?:[-*•] *)?(?:se|caso|if)(?![\p{L}])(?! (?:(?:voc[êe]|vc|you) )?(?:(?:estiver|esteja|ficou|tiver) (?:tudo )?(?:ok|certo|bom|de acordo)|aprov|concord|autoriz|agree|approve|(?:it|this|that)(?: is|[’']s| looks) (?:ok|good|fine)))/iu;
+/** Right before a hand-over, it says the opposite: "não está com você". */
+const DENIED = /(?<![\p{L}])(?:n[ãa]o|nada|ningu[ée]m|nenhuma?|not|nothing)(?: [\p{L}]+)? $/iu;
+/** A question the same paragraph goes on to answer. */
+const TOLD = /^(?:[-*•] *)?(?:e )?(?:por ?qu[eê]|o que|como|why|how|what)(?![\p{L}])/iu;
+
 /** The sentence of the reply that asks you something (a question or a blocker), or ''. */
 function needsYouOf(text) {
   if (!text) return '';
-  const ask = lastAsk(text);
-  if (QUESTION.test(ask)) return ask;
-  for (const row of rowsOf(text).slice(-3).reverse()) {
-    const hit = row.split(/(?<=[.!?])\s+/).find((x) => BLOCKED.test(x));
-    if (hit) return hit;
-  }
-  return '';
+  const own = (x) => x.replace(QUOTED, 'x');
+  const asks = (x) => QUESTION.test(own(x));
+  const hands = (x) => {
+    const said = own(x);
+    if (BLOCKED.test(said)) return true;
+    const yours = YOURS.exec(said);
+    return Boolean(yours) && !DENIED.test(said.slice(0, yours.index)) && !IN_CASE.test(said) && !COURTESY.test(said);
+  };
+  const told = (x, i, row) => i < row.length - 1 && TOLD.test(x) && asks(x);
+  const tail = tailOf(text)
+    .flatMap((row) => sentencesOf(row).filter((x, i, all) => !told(x, i, all)))
+    .reverse();
+  return [lastAsk(text), ...tail].find(asks) || tail.find(hands) || '';
 }
 
 const SUMMARY_LEAD = 150;

@@ -143,6 +143,39 @@ test('needsYouOf finds the question past the list of options, and ignores a "nã
   assert.equal(needsYouOf('O arquivo `a?b` existe.'), '');
 });
 
+test('needsYouOf finds what the end of a reply asks: a question before the last sentence, or the turn handed over without one', () => {
+  for (const [reply, ask] of [
+    ['O CI passou. Posso fazer o merge? Depois repito o teste.', 'Posso fazer o merge?'],
+    ['Pronto.\n\nQual das duas cores?\n\nO print está em /tmp/a.png.', 'Qual das duas cores?'],
+    ['Está tudo no PR.\n\nA vez é sua: mergear o #9.', 'A vez é sua: mergear o #9.'],
+    ['O rascunho espera o seu OK.', 'O rascunho espera o seu OK.'],
+    ['Reinicie o app. Quando o ícone voltar, me avise.', 'Quando o ícone voltar, me avise.'],
+    ['The draft is waiting for your approval.', 'The draft is waiting for your approval.'],
+    ['Posso mergear o "fix"?', 'Posso mergear o "fix"?'],
+    ['Posso apagar as duas (a de 2024 e a de 2025)?', 'Posso apagar as duas (a de 2024 e a de 2025)?'],
+    ['Se estiver ok, me avisa que eu mergeio.', 'Se estiver ok, me avisa que eu mergeio.'],
+    ['Não mergeei porque está com você a decisão.', 'Não mergeei porque está com você a decisão.'],
+  ])
+    assert.equal(needsYouOf(reply), ask, reply);
+});
+
+test('needsYouOf leaves out what is not asked now: a quote, an "if it fails", a promise to wait, a courtesy, a question far above', () => {
+  for (const reply of [
+    'Respondi o comentário dele ("quando foi isso?") na tarefa.',
+    'Mandei imprimir. Se travar de novo, me avisa.',
+    'A suíte está rodando. Não faço o deploy sem o seu OK.',
+    "Tests are running. I won't merge without your OK.",
+    'Tudo no ar. Qualquer coisa me avisa.',
+    'Não está com você, já mergeei.',
+    'Nada está esperando você.',
+    'Troquei o texto do botão para "me avise".',
+    'O log me diz que o cache expirou.',
+    'Por que falhava? O cache expirava antes do login.\nCorrigi, mergeei e o deploy está no ar.',
+    `Por que caiu? Faltou memória.\n\n${'O limite subiu e os pods voltaram. '.repeat(25)}`,
+  ])
+    assert.equal(needsYouOf(reply), '', reply);
+});
+
 test('a PR merged before the conversation began is a reference: it neither counts nor blocks the proof', () => {
   const prs = [pr(50, 'MERGED', { own: true, mergedAt: START - 30 * 24 * HOUR }), pr(61, 'MERGED', { own: true, mergedAt: START + HOUR })];
   assert.equal(proofOf(rec({ prs })).text, 'PR #61 mergeado');
