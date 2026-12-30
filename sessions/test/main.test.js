@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const Module = require('module');
+const { spawn } = require('child_process');
 
 const root = path.join(__dirname, '..');
 process.env.WIBOOR_CONFIG = path.join(os.tmpdir(), 'sessions-test-no-wiboor.json');
@@ -266,6 +267,43 @@ test('a session at the folder trust question is in the tree and waits for you, a
     set('old', { sessionId: 's-old', status: 'ready' });
     await wait(3000);
     assert.deepEqual(texts.at(-1), ['old', 'faz X']);
+  });
+});
+
+/** What Claude Code leaves once it is past its startup questions: its registry file, and a process with the tab id in its command line. */
+function registerClaude(tabId, cwd) {
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)', `{"url":"http://127.0.0.1:1/mcp/${tabId}"}`], { stdio: 'ignore' });
+  const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'sessions');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${child.pid}.json`);
+  fs.writeFileSync(file, JSON.stringify({ pid: child.pid, cwd, status: 'idle' }));
+  return () => {
+    child.kill();
+    fs.rmSync(file);
+  };
+}
+
+test('a new tab whose id the app does not know yet gets its prompt once Claude registers itself; another tab of the folder does not count', async () => {
+  fresh();
+  sessions = [tab('boss')];
+  await withAsking(async (texts) => {
+    const undo = [registerClaude('new2', '/r')];
+    try {
+      await openHeld();
+      set('new', { status: 'ready' });
+      await wait(1200);
+      assert.deepEqual(texts, [], 'a question is still on the screen');
+      assert.equal((await rowOf('new')).state, 'needs_you');
+      undo.push(registerClaude('new', '/r'));
+      await wait(3000);
+      assert.deepEqual(texts, [
+        ['new', '/model opus'],
+        ['new', 'faz X'],
+      ]);
+      assert.notEqual((await rowOf('new')).state, 'needs_you');
+    } finally {
+      undo.forEach((f) => f());
+    }
   });
 });
 
