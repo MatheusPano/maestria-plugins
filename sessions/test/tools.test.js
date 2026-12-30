@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const tools = require('../lib/tools');
 const { Links } = require('../lib/links');
 const { stateOf } = require('../lib/state');
+const { limits } = require('../lib/wake');
 
 /** A store record, as lib/store.js keeps it. */
 const record = (sessionId, over = {}) => ({ sessionId, start: 1, prs: [], task: null, images: [], ignore: [], asked: '', brief: '', lastEventAt: 0, ...over });
@@ -262,7 +263,11 @@ test('sessions_list with all: true returns every open tab with the full summary 
   );
 });
 
-test('sessions_send manda pro terminal e recusa quando não dá', async () => {
+test('sessions_send manda pro terminal e recusa quando não dá', async (t) => {
+  const real = { ...limits };
+  limits.timeout = 20;
+  limits.step = 5;
+  t.after(() => Object.assign(limits, real));
   const sessions = [
     { id: 'me', kind: 'claude' },
     { id: 'ok', kind: 'claude', status: 'idle' },
