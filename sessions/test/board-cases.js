@@ -83,8 +83,15 @@ function cases() {
   const records = [
     rec('g', { reply: 'Despachei as três sessões.' }),
     rec('prompt', { asked: LONG }),
-    rec('question', { asked: 'escolhe o formato do export', reply: 'Fiz as duas versões.\n\nQual você prefere, CSV ou JSON?' }),
+    rec('question', {
+      asked: 'escolhe o formato do export',
+      reply: 'Fiz as duas versões.\n\nQual você prefere, CSV ou JSON?',
+    }),
     rec('pr', {
+      team: [
+        { id: 'q1', name: LONG, doing: LONG, at: START, heardAt: NOW, endAt: 0 },
+        { id: 'q2', name: LONG, doing: LONG, at: START, heardAt: NOW - HOUR, endAt: NOW - HOUR },
+      ],
       brief: 'sessions 4.0',
       prs: [pr(60, 'OPEN', { ci: 'running' }), pr(59, 'MERGED', { mergedAt: START + HOUR })],
       task: { number: 'TASK#96987', state: 'STARTED' },

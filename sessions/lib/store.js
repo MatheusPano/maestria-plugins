@@ -12,6 +12,7 @@ const SAVE_MS = 500;
 const FACTS_MS = 60 * 1000;
 const IMAGES = 12;
 const PAST = 20;
+const TEAM = 40;
 const REPLY_HEAD = 8000;
 const REPLY_TAIL = 4000;
 const TEXT_CHARS = 300;
@@ -114,6 +115,7 @@ const blank = (sessionId, start) => ({
   brief: '',
   busy: false,
   agents: [],
+  team: [],
   lastEventAt: start,
   turnAt: 0,
   promptAt: 0,
@@ -133,9 +135,9 @@ const blank = (sessionId, start) => ({
 });
 
 class Store {
-  /** [file] the JSON on disk; [links]() the manager tree; [readReply](sessionId, cwd) the transcript's last reply. */
-  constructor({ file, links = () => null, readReply = () => null, now = Date.now, changed = () => {}, log = () => {} }) {
-    Object.assign(this, { file, links, readReply, now, changed, log });
+  /** [file] the JSON on disk; [links]() the manager tree; [readReply](sessionId, cwd) the transcript's last reply; [readAgent](sessionId, cwd, id) a subagent's file. */
+  constructor({ file, links = () => null, readReply = () => null, readAgent = () => null, now = Date.now, changed = () => {}, log = () => {} }) {
+    Object.assign(this, { file, links, readReply, readAgent, now, changed, log });
     this.records = {};
     this.timer = null;
     this.factsAt = new Map();
@@ -261,7 +263,12 @@ class Store {
 
   /** The open Claude tabs of [sessions]: every conversation gets its record, up to date with its tab. */
   see(sessions) {
-    for (const s of sessions) if (s.kind === 'claude' && s.sessionId && (!s.exited || s.hibernated)) this.ensure(s.sessionId, s);
+    for (const s of sessions)
+      if (s.kind === 'claude' && s.sessionId && (!s.exited || s.hibernated)) {
+        const r = this.ensure(s.sessionId, s);
+        this.settleTeam(r);
+        if (s.hibernated) this.cutTeam(r);
+      }
     this.save();
   }
 
@@ -309,7 +316,7 @@ class Store {
       if (this.addPrs(r, createdPrs(p), true)) this.factsAt.delete(sessionId);
       for (const file of imagesOf(p)) r.images = [...r.images.filter((x) => x !== file), file].slice(-IMAGES);
     }
-    if (p.agent_id) this.agent(r, name, p.agent_id);
+    if (p.agent_id) this.agent(r, name, p);
     else {
       r.turnAt = now;
       if (UNBLOCKS.has(name)) r.blocked = '';
@@ -317,16 +324,67 @@ class Store {
       if (turnEnded(name, p)) r.busy = false;
       if (name === 'Stop') r.agents = runningAgents(p);
       if (name === 'SessionEnd' && !r.busy) r.agents = [];
+      if (name === 'Stop') this.keepTeam(r);
+      if (name === 'SessionEnd' || (name === 'SessionStart' && p.source !== 'compact')) this.cutTeam(r);
     }
     this.save();
     return r;
   }
 
   /** A hook of the subagent [id]: at work from its first tool call until it stops. */
-  agent(r, name, id) {
+  agent(r, name, p) {
+    const id = p.agent_id;
     const others = (r.agents || []).filter((x) => x !== id);
     if (name === 'PreToolUse') r.agents = [...others, id];
     if (name === 'SubagentStop') r.agents = others;
+    if (name !== 'PreToolUse' && name !== 'SubagentStop') return;
+    let since = this.now();
+    if (name === 'SubagentStop' && !(r.team || []).some((x) => x.id === id)) {
+      const file = this.readAgent(r.sessionId, r.cwd, id);
+      if (!file) return;
+      since = file.startedAt || since;
+    }
+    const a = this.member(r, id, p.agent_type, since);
+    a.heardAt = this.now();
+    if (name === 'PreToolUse') a.doing = toolLine(p);
+    a.endAt = name === 'SubagentStop' ? a.heardAt : 0;
+    a.cut = false;
+  }
+
+  /** The entry of the subagent [id] in the team of [r], the agents since your last prompt; its name is asked until its file has it. */
+  member(r, id, type = '', since = this.now()) {
+    let a = (r.team || []).find((x) => x.id === id);
+    if (!a) {
+      a = { id, name: '', doing: '', at: since, heardAt: this.now(), endAt: 0 };
+      const team = r.team || [];
+      const old = team.length >= TEAM ? team.find((x) => x.endAt) : null;
+      r.team = [...team.filter((x) => x !== old), a];
+    }
+    if (!a.named) {
+      const file = this.readAgent(r.sessionId, r.cwd, id);
+      a.named = Boolean(file && file.name);
+      a.name = cut(oneLine((file && file.name) || type || a.name || 'agente'), 120);
+    }
+    return a;
+  }
+
+  /** The process that ran the agents of [r] is gone: they stopped when last heard. */
+  cutTeam(r) {
+    for (const a of r.team || []) if (!a.endAt) Object.assign(a, { endAt: a.heardAt, cut: true });
+  }
+
+  /** After a Stop: the agents it lists are running, every other one ended. */
+  keepTeam(r) {
+    for (const id of r.agents) Object.assign(this.member(r, id), { endAt: 0, cut: false });
+    for (const a of r.team || []) if (!a.endAt && !r.agents.includes(a.id)) a.endAt = this.now();
+  }
+
+  /** An agent cut by an Esc has no SubagentStop: its files say it ended after its last call. */
+  settleTeam(r) {
+    for (const a of r.team || []) {
+      const file = !a.endAt && this.readAgent(r.sessionId, r.cwd, a.id);
+      if (file && file.finishedAt >= a.heardAt) Object.assign(a, { endAt: file.finishedAt, cut: Boolean(file.cut) });
+    }
   }
 
   /** The conversation was at work when last heard: in its own turn, or with a subagent running. */
@@ -349,6 +407,7 @@ class Store {
     r.error = null;
     if (MACHINE.test(p.prompt || '')) return;
     if (r.done) this.reopen(r.sessionId);
+    r.team = (r.team || []).filter((a) => !a.endAt);
     if (!text) return;
     if (!r.brief) r.brief = cut(text, TEXT_CHARS);
     if (byUser) r.asked = cut(text, TEXT_CHARS);

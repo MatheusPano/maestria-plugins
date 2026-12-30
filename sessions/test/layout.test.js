@@ -44,7 +44,7 @@ const { dayOf } = require('../lib/store');
 /** Today's board, with the box open on a running card, plus the "feito" column of an earlier day. */
 const board = () => {
   const { links, sessions, store } = cases();
-  const today = panel(links, sessions, store, { writing: { running: true }, ended: true }, NOW);
+  const today = panel(links, sessions, store, { writing: { running: true }, team: { pr: true }, ended: true }, NOW);
   const past = panel(links, sessions, store, { day: dayOf(NOW - 26 * 3600 * 1000) }, NOW).cols[2];
   return { ...today, cols: [...today.cols, { ...past, id: 'past' }] };
 };
@@ -84,6 +84,7 @@ test('the cases cover every card: each state, chips, the box, a done with its ta
   assert.ok(cards.some((c) => c.hasSummary && c.hasLeft));
   assert.ok(cards.some((c) => c.hasChips && c.chips.length >= 4));
   assert.ok(cards.some((c) => c.showInput && c.hint.startsWith('↵')));
+  assert.ok(cards.some((c) => c.team.show && c.team.rows.length === 2 && c.team.hasToggle));
   assert.ok(cards.some((c) => !c.hasMenu));
   assert.ok(cards.some((c) => c.go.startsWith('resume:')));
 });
