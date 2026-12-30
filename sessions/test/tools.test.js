@@ -107,6 +107,26 @@ test('gerentes diferentes ganham cores diferentes', async () => {
   assert.equal(body(res).color, 'blue');
 });
 
+test('a session stopped at the folder trust question is linked to its manager, and the result says its prompt waits', async () => {
+  const ctx = makeCtx({ sleep: () => new Promise((r) => setImmediate(r)) });
+  const base = ctx.request;
+  let closed = false;
+  ctx.request = async (m, p) => {
+    if (m === 'sessions.list') return closed ? await base(m, p) : [...(await base(m, p)), { id: 'tab9', kind: 'claude', status: 'starting' }];
+    return base(m, p);
+  };
+  const held = [];
+  ctx.hold = (tabId, first, late) => held.push([tabId, first, late]);
+  const res = await tools.handle('sessions_open', { cwd: '/srv/app', name: 'a', prompt: 'faz X', model: 'opus' }, ctx);
+  assert.equal(res.isError, undefined);
+  assert.equal(ctx.links.nodes[ctx.links.byTab('tab9')].parent, ctx.links.byTab('me'));
+  assert.equal(body(res).prompted, false);
+  assert.match(body(res).waiting, /do not send them again/);
+  assert.deepEqual(held[0].slice(0, 2), ['tab9', { model: 'opus', prompt: 'faz X' }]);
+  closed = true;
+  assert.equal(await held[0][2], false);
+});
+
 test('sessions_open sem pedido não manda prompt', async () => {
   const ctx = makeCtx();
   const res = await tools.handle('sessions_open', { cwd: '/srv/app', name: 'app' }, ctx);

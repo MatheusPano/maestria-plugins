@@ -28,6 +28,13 @@ class Sent {
     this.byTab.set(tabId, list);
   }
 
+  /** The app refused [text]: the last note of it goes. */
+  drop(tabId, text) {
+    const list = this.byTab.get(tabId) || [];
+    const i = list.findLastIndex((m) => m.text === norm(text));
+    if (i >= 0) list.splice(i, 1);
+  }
+
   /** The first prompt of a tab still opening: its hook can arrive before its tabId is known. */
   expect(text) {
     this.note('', text);

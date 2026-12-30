@@ -108,3 +108,10 @@ test('a prompt that starts with a path is not a slash command', () => {
   assert.equal(sent.wasDelivered('t', '/var/www/x fails, look at it', 0), false);
   assert.equal(sent.status('t').queued.length, 1);
 });
+
+test('a text the app refused is no longer waiting to be taken', () => {
+  const s = new Sent(() => 1000);
+  s.note('t1', 'faz X');
+  s.drop('t1', 'faz X');
+  assert.deepEqual(s.status('t1').queued, []);
+});

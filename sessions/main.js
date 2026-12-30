@@ -11,7 +11,7 @@ const { awake, typeInto } = require('./lib/wake');
 const { Sent, fromUser } = require('./lib/sent');
 const { Store, dayOf, shiftDay } = require('./lib/store');
 const { look, panel, sidebar, ending } = require('./lib/board');
-const { stateOf, closable, heldOpen, PROMPT } = require('./lib/state');
+const { stateOf, closable, heldOpen, PROMPT, RESTING } = require('./lib/state');
 const { replies, cwdOf } = require('./lib/replies');
 const { Revival, CONTINUE } = require('./lib/revive');
 const { facts } = require('./lib/facts');
@@ -38,6 +38,9 @@ const LIBRARY = fs.readFileSync(path.join(__dirname, 'ui', 'panel.rfwtxt'), 'utf
 const RETRY_MS = 10 * 60 * 1000;
 /** No event tells a focus change: while an open done is unseen, the focused tab is asked this often. */
 const FOCUS_MS = 2000;
+/** A manager that cannot take the notice of a lost prompt is tried again every [tell.step], for this long. */
+const TELL_MS = 60 * 60 * 1000;
+const tell = { step: 5000 };
 
 const state = {
   links: new Links(),
@@ -59,6 +62,7 @@ const state = {
   tinted: new Map(),
   compacted: new Map(),
   closeFailed: new Map(),
+  held: new Set(),
   focused: null,
 };
 
@@ -70,12 +74,73 @@ const banner = (text) => mx.request('window.showBanner', { text }).catch(() => {
 async function request(method, params) {
   if (method === 'terminal.sendText' && params && params.tabId) state.sent.note(params.tabId, params.text, Boolean(params.submit));
   if (method === 'session.openClaude' && params && params.prompt) state.sent.expect(params.prompt);
-  const r = await mx.request(method, params);
+  const r = await mx.request(method, params).catch((e) => {
+    if (method === 'terminal.sendText' && params && params.tabId) state.sent.drop(params.tabId, params.text);
+    throw e;
+  });
   if (method === 'session.openClaude' && params && params.prompt && r && r.tabId) state.sent.claim(r.tabId, params.prompt);
   return r;
 }
 
-const mark = (sessions) => (state.revival ? state.revival.mark(state.store.mark(sessions)) : sessions);
+/** What a tab whose first prompt is still kept needs from you, or '' when it goes by itself. */
+function heldLabel(s) {
+  if (s.exited || ![...state.held].some((n) => n.tabId === s.id)) return '';
+  if (!s.sessionId) return RESTING.has(s.status) ? 'responda o Claude ou mande um oi: o primeiro pedido vai depois' : 'confia nesta pasta?';
+  return s.focused && RESTING.has(s.status) ? 'saia desta aba: o primeiro pedido vai sozinho' : '';
+}
+const markHeld = (sessions) =>
+  sessions.map((s) => {
+    const statusLabel = heldLabel(s);
+    return statusLabel ? { ...s, needsYou: true, statusLabel } : s;
+  });
+const mark = (sessions) => markHeld(state.revival ? state.revival.mark(state.store.mark(sessions)) : sessions);
+
+/** Keeps [first] of [tabId] on its node until [late] says it was typed, so a restart of the plugin goes on from it. */
+function hold(tabId, first, late) {
+  const node = state.links.node(state.links.byTab(tabId)) || { tabId };
+  node.first = first;
+  state.held.add(node);
+  save();
+  late
+    .catch((e) => {
+      mx.log('held prompt:', e.message);
+      return false;
+    })
+    .then((sent) => {
+      state.held.delete(node);
+      delete node.first;
+      save();
+      return sent ? null : undelivered(node);
+    })
+    .catch((e) => mx.log('held prompt:', e.message));
+}
+const askTrust = () => banner('uma sessão nova está com uma pergunta do Claude (confia na pasta?): responda na aba dela e o pedido vai sozinho');
+
+/** The first prompt of [node] was lost: you are told now, its manager as soon as it can take text. */
+async function undelivered(node) {
+  const name = bare(node.name) || node.tabId;
+  banner(`"${name}" não recebeu o primeiro pedido: a aba fechou ou recusou o texto`);
+  const text = `[sessions] ${name} (tabId ${node.tabId}) did NOT get its first prompt: its tab closed or refused the text at startup.`;
+  for (const until = Date.now() + TELL_MS; Date.now() < until; await new Promise((r) => setTimeout(r, tell.step).unref())) {
+    const boss = state.links.node(node.parent);
+    if (!boss) return;
+    const m = (await listSessions().catch(() => [])).find((s) => s.id === boss.tabId && isOpen(s));
+    const told = m && (await typeInto(wakeIo, m, text).catch((e) => mx.log('manager not told yet:', e.message)));
+    if (told) return;
+  }
+}
+
+/** The prompts still held when the plugin stopped; a Maestria restart may give the tab another id, which reconcile puts on the node. */
+function resumeHeld() {
+  for (const node of Object.values(state.links.nodes)) {
+    if (node.first && node.tabId)
+      hold(
+        node.tabId,
+        node.first,
+        modelOf.typeLater(request, () => node.tabId, node.first, { touched: true }),
+      );
+  }
+}
 const listSessions = async () => mark((await mx.request('sessions.list')) || []);
 
 const wakeIo = {
@@ -284,9 +349,12 @@ async function createManager(context = {}) {
   const params = { cwd, label: tinted(name, node.color, true), prompt: index ? `${MANAGER_BRIEF}\n\n${index}` : MANAGER_BRIEF };
   try {
     const wanted = String(setting('managerModel', 'sonnet') || '').trim();
-    const { tabId, model } = await modelOf.openClaude(request, params, wanted);
+    const { tabId, model, first, late } = await modelOf.openClaude(request, params, wanted, { onTab: (id) => (node.tabId = id) });
     node.tabId = tabId;
-    if (wanted && !model) await banner(`o gerente abriu no modelo padrão: a aba não ficou pronta a tempo para /model ${wanted}`);
+    if (late) {
+      hold(tabId, first, late);
+      askTrust();
+    } else if (wanted && !model) banner(`modelo inválido nas configurações: "${wanted}"; o gerente abriu no modelo padrão`);
     save();
   } catch (e) {
     delete state.links.nodes[key];
@@ -316,6 +384,10 @@ const ctx = ({ tabId, cwd }) => ({
   links: state.links,
   sent: state.sent,
   save,
+  hold: (...a) => {
+    hold(...a);
+    askTrust();
+  },
   guide: () => guide.text(),
   log: (...a) => mx.log(...a),
 });
@@ -356,6 +428,7 @@ mx.onRequest('initialize', (params) => {
   });
   process.on('exit', () => state.store.flush());
   installHooks();
+  resumeHeld();
   mx.request('view.close', { viewId: 'pedidos' }).catch(() => {});
   return {};
 });
