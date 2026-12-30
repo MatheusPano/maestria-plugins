@@ -1,7 +1,7 @@
 {
   "id": "maestria.sessions",
   "name": "Sessions",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "description": "Um gerenciador das sessões do Claude Code na Maestria. Um painel só, com três colunas fixas: precisa de você (só o que pede algo; o que apenas terminou fica recolhido embaixo), rodando e feito (o de hoje e o que você ainda não viu, com o resumo de como ficou). A unidade é a sessão, guardada pelo id da conversa do Claude, que sobrevive a reinícios e reboots. O estado sai de fatos (hooks, abas, gh, Wiboor), nunca de um modelo, e feito só com prova: um PR da sessão mergeado ou a task que ela iniciou finalizada depois que ela começou, ou o seu clique. Cada cartão mostra o que você pediu, o estado numa linha, shell em segundo plano, imagens, PRs e task, e uma caixa para mandar mensagem. Gerentes abrem e conduzem sessões como ferramenta, e as sessões herdam a cor do gerente no nome da aba ([G] no gerente, [S] nas sessões dele).",
   "icon": "icons/sessions.svg",
   "author": "William",
@@ -62,17 +62,22 @@
       },
       {
         "name": "sessions_list",
-        "description": "List the live claude sessions under you as compact JSON, each with the one state the board shows, from facts only (hooks, tabs, gh, Wiboor): state (needs_you: it asks something, hit an error or has an open PR; running; ended: its turn is over and it asks nothing; or done; done only with proof: an own PR merged or its task finished after it began, or William's click), now (the state in one line), since, asked (what was asked of it), prs (url, state, ci; own: it created the PR, a prompt to it cited it or the PR's head is its branch, and only those prove a done), task (number, state), images (paths it made), branch, background (agents or shell still running), asksManager (a question it asked you that you have not answered with sessions_send) and unconfirmedSends. Hibernated sessions are only counted; all: true lists every open tab with the full summary (mine: true, only the ones you opened).",
+        "description": "List the live claude sessions under you as compact JSON, each with the one state the board shows, from facts only (hooks, tabs, gh, Wiboor): state (needs_you: it asks something, hit an error or has an open PR; running; ended: its turn is over and it asks nothing; or done; done only with proof: an own PR merged or its task finished after it began, or William's click), now (the state in one line), since, asked (what was asked of it), prs (url, state, ci; own: it created the PR, a prompt to it cited it or the PR's head is its branch, and only those prove a done), task (number, state), images (paths it made), branch, background (agents or shell still running), asksManager (a question it asked you that you have not answered with sessions_send) and unconfirmedSends. Hibernated sessions are only counted; all: true lists every open tab (mine: true, only the ones you opened): the ones that ask or run with those fields plus cwd and parentTabId, and the hibernated, ended and done ones with only tabId, title, state and parentTabId (plus a short now and the open prs when a hibernated one needs you). tabIds returns the full summary of the tabs you name.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "all": {
               "type": "boolean",
-              "description": "Every open tab with the full summary, not only the live claude sessions under you."
+              "description": "Every open tab, not only the live claude sessions under you. Hibernated, ended and done tabs come short."
             },
             "mine": {
               "type": "boolean",
               "description": "With all: true, only the sessions you opened."
+            },
+            "tabIds": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Only these tabs, each with its full summary. all and mine are ignored."
             }
           },
           "additionalProperties": false
