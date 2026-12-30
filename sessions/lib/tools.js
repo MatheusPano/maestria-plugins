@@ -127,10 +127,12 @@ function queuedOf(sent, tabId) {
 }
 
 const TEXT = 300;
+const SHORT_TEXT = 120;
+const REASON_TEXT = 60;
 const TRUNK = new Set(['main', 'master', 'develop', 'dev', 'HEAD']);
-const clip = (text) => {
+const clip = (text, max = TEXT) => {
   const t = Array.from(plain(text).replace(/\s+/g, ' ').trim());
-  return t.length > TEXT ? `${t.slice(0, TEXT).join('')}…` : t.join('');
+  return t.length > max ? `${t.slice(0, max).join('')}…` : t.join('');
 };
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 const STATES = { you: 'needs_you', running: 'running', ended: 'ended', done: 'done' };
@@ -158,7 +160,12 @@ function factsOf(s, node, ctx) {
   };
 }
 
-/** The fields a manager needs to act on a session, in compact JSON; `all: true` returns the full summary instead. */
+const untaken = (sent, tabId) => {
+  const q = sent ? sent.status(tabId).queued : [];
+  return q.length ? { unconfirmedSends: q.map((m) => clip(m.text, SHORT_TEXT)) } : {};
+};
+
+/** The fields a manager needs to act on a session, in compact JSON. */
 function lean(s, links, sent, ctx) {
   const n = links.node(links.byTab(s.id));
   return {
@@ -167,20 +174,71 @@ function lean(s, links, sent, ctx) {
     ...factsOf(s, n, ctx),
     ...(s.branch && !TRUNK.has(s.branch) ? { branch: s.branch } : {}),
     ...(behindOf(s) ? { background: behindText(s) } : {}),
-    ...(sent && sent.status(s.id).queued.length ? { unconfirmedSends: sent.status(s.id).queued.map((m) => m.text) } : {}),
+    ...untaken(sent, s.id),
   };
 }
 
-/** Default: the live claude sessions under the caller. `all: true`: every open tab (shells, plugin tabs, hibernated ones, other managers' trees) with the full summary. */
-async function list({ all: everything, mine }, ctx) {
+/** One row of `all: true` (ADR-0018): a live session that asks or runs keeps its facts; any other tab is id, title, state and parent, plus what still waits on someone. */
+function row(s, ctx) {
+  const { links, sent } = ctx;
+  const n = links.node(links.byTab(s.id));
+  const parent = n && links.node(n.parent);
+  const place = { ...(parent ? { parentTabId: parent.tabId } : {}), ...(n && n.manager ? { manager: true } : {}) };
+  if (s.kind !== 'claude') return { tabId: s.id, title: bare(s.title), kind: s.kind };
+  const full = lean(s, links, sent, ctx);
+  if (s.hibernated || full.state === 'ended' || full.state === 'done') {
+    const openPrs = (full.prs || []).filter((p) => p.state === 'OPEN');
+    return {
+      tabId: s.id,
+      title: full.title,
+      state: full.state,
+      ...(s.hibernated ? { hibernated: true } : {}),
+      ...(full.state === 'needs_you' ? { now: clip(full.now, REASON_TEXT), ...(openPrs.length ? { prs: openPrs } : {}) } : {}),
+      ...place,
+      ...(full.background ? { background: full.background } : {}),
+      ...(full.asksManager ? { asksManager: full.asksManager } : {}),
+      ...untaken(sent, s.id),
+    };
+  }
+  return {
+    ...full,
+    ...(full.asked ? { asked: clip(full.asked, SHORT_TEXT) } : {}),
+    cwd: s.cwd,
+    ...place,
+  };
+}
+
+/** The full summary of each of [tabIds]; a tab that is not open gets an error in its place. */
+async function details(tabIds, ctx) {
+  if (!Array.isArray(tabIds) || !tabIds.length) throw new ToolError('tabIds precisa ser uma lista com pelo menos um tabId.');
+  const sessions = [];
+  for (const asked of new Set(tabIds.map(String))) {
+    const tabId = await currentTab(ctx, asked);
+    try {
+      sessions.push({ ...summary(await liveTab(ctx, tabId), ctx.links, ctx.sent, ctx), ...moved(asked, tabId) });
+    } catch (e) {
+      if (!(e instanceof ToolError)) throw e;
+      sessions.push({ tabId: asked, error: e.message });
+    }
+  }
+  return ok({ sessions });
+}
+
+/** Default: the live claude sessions under the caller. `all: true`: every open tab (shells, plugin tabs, hibernated ones, other managers' trees), short. `tabIds`: the full summary of those tabs. */
+async function list({ all: everything, mine, tabIds }, ctx) {
   const open = (await sessionsOf(ctx)).filter((s) => isOpen(s) && !s.embedded);
   if (ctx.links.reconcile(open)) ctx.save();
-  if (everything) {
-    let out = open.map((s) => summary(s, ctx.links, ctx.sent, ctx));
-    if (mine) out = out.filter((s) => s.parentTabId === ctx.tabId);
-    return ok({ sessions: out });
-  }
+  if (tabIds != null) return details(tabIds, ctx);
   const me = ctx.links.byTab(ctx.tabId);
+  if (everything) {
+    const parentTab = (s) => {
+      const n = ctx.links.node(ctx.links.byTab(s.id));
+      const parent = n && ctx.links.node(n.parent);
+      return parent ? parent.tabId : null;
+    };
+    const shown = mine ? open.filter((s) => parentTab(s) === ctx.tabId) : open;
+    return ok({ sessions: shown.map((s) => row(s, ctx)), note: 'hibernated, ended and done tabs are short; pass tabIds for the full summary of a tab' });
+  }
   const tree = new Set(
     me
       ? ctx.links
