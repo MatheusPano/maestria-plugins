@@ -220,6 +220,10 @@ widget Card = Padding(
                 true: Ending(c: args.c),
                 default: StateLine(c: args.c, size: 12.0, color: data.theme.fg),
               },
+              switch args.c.team.show {
+                true: Team(team: args.c.team),
+                default: SizedBox(),
+              },
               switch args.c.hasChips {
                 true: Padding(
                   padding: [0.0, 7.0, 0.0, 0.0],
@@ -266,6 +270,55 @@ widget StateLine = Padding(
       ToneDot(tone: args.c.tone, size: 6.0),
       SizedBox(width: 6.0),
       Expanded(child: Text(text: args.c.line, maxLines: 1, overflow: "ellipsis", style: { fontSize: args.size, color: args.color })),
+    ],
+  ),
+);
+
+// The subagents of the session: how many, then one row each with its name, for how long, and what it is doing.
+widget Team = Padding(
+  padding: [0.0, 6.0, 0.0, 0.0],
+  child: Column(
+    crossAxisAlignment: "stretch",
+    children: [
+      switch args.team.hasToggle {
+        true: Pressable(radius: 5.0, hoverColor: data.theme.hover, onTap: event "act" { a: args.team.act }, child: TeamHead(team: args.team)),
+        default: TeamHead(team: args.team),
+      },
+      ...for a in args.team.rows:
+        Agent(a: a),
+    ],
+  ),
+);
+
+widget TeamHead = Padding(
+  padding: [0.0, 2.0, 0.0, 2.0],
+  child: Row(
+    children: [
+      Expanded(child: Text(text: args.team.label, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.0, fontWeight: "w600", color: data.theme.faint })),
+      SizedBox(width: 6.0),
+      Text(text: args.team.toggle, style: { fontSize: 11.0, color: data.theme.faint }),
+    ],
+  ),
+);
+
+widget Agent = Padding(
+  padding: [0.0, 3.0, 0.0, 0.0],
+  child: Column(
+    crossAxisAlignment: "stretch",
+    children: [
+      Row(
+        children: [
+          ToneDot(tone: args.a.tone, size: 5.0),
+          SizedBox(width: 7.0),
+          Expanded(child: Text(text: args.a.name, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.5, color: data.theme.fg })),
+          SizedBox(width: 6.0),
+          Text(text: args.a.age, maxLines: 1, style: { fontSize: 11.0, color: data.theme.faint }),
+        ],
+      ),
+      Padding(
+        padding: [12.0, 0.0, 0.0, 0.0],
+        child: Row(children: [Expanded(child: Text(text: args.a.doing, maxLines: 1, overflow: "ellipsis", style: { fontSize: 11.0, color: data.theme.dim }))]),
+      ),
     ],
   ),
 );

@@ -4,7 +4,7 @@
 // rodando, feito (today and whatever is not seen yet, or a past day).
 
 const { colorOf, bare, isOpen } = require('./links');
-const { stateOf, behindText, behindOf, summaryOf, prNumber, ownedPrs, heldOpen, PROMPT } = require('./state');
+const { stateOf, behindText, behindOf, commandsOf, summaryOf, prNumber, ownedPrs, heldOpen, PROMPT } = require('./state');
 const { dayOf } = require('./store');
 
 const hex = (h) => 0xff000000 + parseInt(String(h).replace('#', ''), 16);
@@ -69,10 +69,48 @@ const asks = (e) => e.st.col === 'you' && !e.stale;
 const TONE = { you: 'red', running: 'accent', ended: 'faint', done: 'green' };
 const toneOf = (e) => (e.stale ? 'faint' : TONE[e.st.col]);
 
+const TEAM_ROWS = 4;
+const NO_TEAM = { show: false, label: '', toggle: '', hasToggle: false, act: '', rows: [] };
+/** A hibernated tab has no process, so none of its agents runs. */
+const runningTeam = (s, r) => (s.hibernated ? [] : ((r && r.team) || []).filter((a) => !a.endAt));
+const spent = (from, to) => {
+  const t = ago(from, to);
+  return t === 'agora' ? '<1 min' : t;
+};
+
+/** The subagents since your last prompt: the running ones on the card, all of them with [open]. */
+function teamOf(s, r, sid, open, now) {
+  const team = (r && r.team) || [];
+  if (!team.length) return NO_TEAM;
+  const running = runningTeam(s, r);
+  const ended = team.filter((a) => a.endAt && !a.cut).sort((a, b) => b.endAt - a.endAt);
+  const cut = team.filter((a) => a.cut || (!a.endAt && !running.includes(a)));
+  const count = (n, one, many) => n && `${n} ${n === 1 ? one : many}`;
+  const parts = [count(running.length, 'agente rodando', 'agentes rodando')];
+  const noun = (n) => (running.length ? '' : n === 1 ? 'agente ' : 'agentes ');
+  parts.push(count(ended.length, `${noun(1)}terminou`, `${noun(2)}terminaram`), count(cut.length, `${noun(1)}parou`, `${noun(2)}pararam`));
+  const rows = [
+    ...running.map((a) => ({ name: a.name, doing: a.doing || 'pensando', age: spent(a.at, now), tone: 'accent' })),
+    ...cut.map((a) => ({ name: a.name, doing: 'parou', age: spent(a.at, a.heardAt), tone: 'faint' })),
+    ...ended.map((a) => ({ name: a.name, doing: 'terminou', age: spent(a.at, a.endAt), tone: 'green' })),
+  ];
+  const short = rows.slice(0, Math.min(running.length, TEAM_ROWS));
+  const hasToggle = rows.length > short.length;
+  return {
+    show: true,
+    label: parts.filter(Boolean).join(' · '),
+    toggle: hasToggle ? (open ? 'recolher' : 'ver todos') : '',
+    hasToggle,
+    act: hasToggle ? `team:${sid}` : '',
+    rows: open ? rows : short,
+  };
+}
+
 /** The small facts under the state: background work, images, PRs, task. */
 function chipsOf(s, r, sid) {
   const out = [];
-  if (s && behindOf(s)) out.push({ icon: 'terminal', label: behindText(s), act: `go:${s.id}`, tone: 'accent' });
+  const listed = s && runningTeam(s, r).length > 0;
+  if (s && (listed ? commandsOf(s) : behindOf(s))) out.push({ icon: 'terminal', label: listed ? 'shell' : behindText(s), act: `go:${s.id}`, tone: 'accent' });
   const shots = r && r.images ? r.images.length : 0;
   if (shots) out.push({ icon: 'image', label: String(shots), act: `shots:${sid}`, tone: 'faint' });
   const own = r ? ownedPrs(r, s ? s.branch : r.branch) : [];
@@ -137,6 +175,7 @@ function cardOf(e, ui, now) {
     age: ago(st.since, now),
     ...NO_SUMMARY,
     ...(st.col === 'done' && r && r.done ? endingOf(r, r.done, now) : {}),
+    team: teamOf(s, r, sid, Boolean(ui.team && ui.team[sid]), now),
     chips: chipsOf(s, r, sid),
     hasChips: false,
     go: `go:${s.id}`,
@@ -162,6 +201,7 @@ function doneCardOf({ record: r, done, current }, open, now) {
     asked: r.asked || r.brief || '',
     hasAsked: Boolean(r.asked || r.brief),
     ...endingOf(r, done, now),
+    team: NO_TEAM,
     chips: chipsOf(null, r, sid),
     hasChips: false,
     go: open ? `go:${open.id}` : `resume:${sid}`,
@@ -200,7 +240,7 @@ function foldOf(ended, stale, ui, now) {
 
 /**
  * The panel's data: the manager chips, the three columns and the editor state. [ui]: { filter (a root key), day
- * (a past day, or null for today), ended (the folded group is open), writing, clears }.
+ * (a past day, or null for today), ended (the folded group is open), team (the cards whose whole team shows), writing, clears }.
  */
 function panel(links, sessions, store, ui = {}, now = Date.now()) {
   const all = look(links, sessions, store, now);

@@ -54,7 +54,7 @@ const state = {
   open: false,
   probed: false,
   libraryShown: false,
-  ui: { filter: null, day: null, ended: false, writing: {}, clears: {}, pasted: {} },
+  ui: { filter: null, day: null, ended: false, writing: {}, team: {}, clears: {}, pasted: {} },
   retitled: new Map(),
   tinted: new Map(),
   compacted: new Map(),
@@ -343,6 +343,7 @@ mx.onRequest('initialize', (params) => {
     file: path.join(state.dataDir, 'sessions.json'),
     links: () => state.links,
     readReply,
+    readAgent: readReply.agent,
     changed: schedule,
     log: (...a) => mx.log(...a),
   });
@@ -649,6 +650,10 @@ async function onAction(act, values) {
   if (verb === 'reply') return showReply(a, Number(b));
   if (verb === 'write') {
     state.ui.writing[a] = !state.ui.writing[a];
+    return schedule();
+  }
+  if (verb === 'team') {
+    state.ui.team[a] = !state.ui.team[a];
     return schedule();
   }
   if (verb === 'continue') return resumeTurn(a);

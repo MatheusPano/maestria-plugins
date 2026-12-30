@@ -37,6 +37,25 @@ function linksIn(entries, text) {
   return [...out.values()].reverse().slice(0, LINKS);
 }
 
+const LAST_LINE = 8 * 1024;
+
+/** The transcript of a subagent: { startedAt, cutAt } in ms, cutAt 0 unless it ends in the interruption of an Esc. */
+function agentTimes(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const { size, birthtimeMs, mtimeMs } = fs.fstatSync(fd);
+    const buf = Buffer.alloc(Math.min(size, LAST_LINE));
+    fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+    const last = buf.toString('utf8').trimEnd().split('\n').pop();
+    return { startedAt: birthtimeMs, cutAt: /"text":"\[Request interrupted by user/.test(last) && JSON.parse(last).type === 'user' ? mtimeMs : 0 };
+  } catch {
+    return { startedAt: 0, cutAt: 0 };
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 const slug = (cwd) => String(cwd).replace(/[^a-zA-Z0-9]/g, '-');
 
 function transcriptOf(projects, sessionId, cwd, found) {
@@ -174,6 +193,20 @@ function replies(home) {
       return file ? fs.statSync(file).mtimeMs : null;
     } catch {
       found.delete(sessionId);
+      return null;
+    }
+  };
+  /** The subagent [id] of the conversation, from the file Claude Code keeps on it: { name, startedAt, finishedAt, cut } (ms or 0; cut: stopped by an Esc), or null. */
+  read.agent = (sessionId, cwd, id) => {
+    const file = /^[\w-]+$/.test(id) && read.file(sessionId, cwd);
+    if (!file) return null;
+    const meta = path.join(file.replace(/\.jsonl$/, ''), 'subagents', `agent-${id}.meta.json`);
+    try {
+      const j = JSON.parse(fs.readFileSync(meta, 'utf8'));
+      const { startedAt, cutAt } = agentTimes(meta.replace(/\.meta\.json$/, '.jsonl'));
+      const finishedAt = Math.max(cutAt, j.finished || j.stoppedByUser ? fs.statSync(meta).mtimeMs : 0);
+      return { name: String(j.description || j.name || j.agentType || ''), startedAt, finishedAt, cut: cutAt > 0 || Boolean(j.stoppedByUser && !j.finished) };
+    } catch {
       return null;
     }
   };
