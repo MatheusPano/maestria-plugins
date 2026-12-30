@@ -51,6 +51,7 @@ Module._load = function (r, parent, ...rest) {
 };
 require(path.join(root, 'main.js'));
 Module._load = load;
+Object.assign(require('../lib/model').limits, { ready: 300, gone: 1000 });
 
 const wait = (ms = 650) => new Promise((r) => setTimeout(r, ms));
 const since = (mark, method) => calls.slice(mark).filter(([m]) => m === method);
@@ -213,4 +214,122 @@ test('sessions_list answers with the 4.0 states through the tool call', async ()
       ['kid', 'running'],
     ],
   );
+});
+
+/** Runs [body] with a fake app where session.openClaude opens the tab "new", stopped at a startup question. */
+async function withAsking(body) {
+  const base = fake.request;
+  const texts = [];
+  fake.request = async (m, p) => {
+    if (m === 'session.openClaude') {
+      sessions = [...sessions, tab('new', { sessionId: null, status: 'starting' })];
+      return { tabId: 'new' };
+    }
+    if (m === 'terminal.sendText') texts.push([p.tabId, p.text]);
+    return base(m, p);
+  };
+  try {
+    await body(texts);
+  } finally {
+    fake.request = base;
+  }
+}
+const call = async (tool, args) => JSON.parse((await handlers.req['tool.call']({ tool, args, tabId: 'boss', cwd: os.tmpdir() })).content[0].text);
+const openHeld = () => call('sessions_open', { cwd: os.tmpdir(), name: 'x', prompt: 'faz X', model: 'opus' });
+const set = (id, over) => (sessions = sessions.map((s) => (s.id === id ? { ...s, ...over } : s)));
+const rowOf = async (id) => (await call('sessions_list', { tabIds: [id] })).sessions[0];
+
+test('a session at the folder trust question is in the tree and waits for you, also after a plugin restart; its prompt goes once accepted', async () => {
+  const { dataDir } = fresh();
+  sessions = [tab('boss')];
+  await withAsking(async (texts) => {
+    assert.equal((await openHeld()).prompted, false);
+    const row = await rowOf('new');
+    assert.deepEqual([row.parentTabId, row.state], ['boss', 'needs_you']);
+    const kept = JSON.parse(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8'));
+    assert.deepEqual(Object.values(kept.nodes).find((n) => n.tabId === 'new').first, { model: 'opus', prompt: 'faz X' });
+    set('new', { sessionId: 's-new', status: 'ready' });
+    await wait(3000);
+    assert.deepEqual(texts, [
+      ['new', '/model opus'],
+      ['new', 'faz X'],
+    ]);
+    assert.equal(fs.readFileSync(path.join(dataDir, 'links.json'), 'utf8').includes('faz X'), false);
+
+    sessions = [tab('boss'), tab('old', { sessionId: null, status: 'starting' })];
+    texts.length = 0;
+    const node = Object.values(kept.nodes).find((n) => n.tabId === 'new');
+    Object.assign(node, { tabId: 'old' });
+    fs.writeFileSync(path.join(dataDir, 'links.json'), JSON.stringify(kept));
+    handlers.req.initialize({ dataDir });
+    assert.equal((await rowOf('old')).state, 'needs_you');
+    set('old', { sessionId: 's-old', status: 'ready' });
+    await wait(3000);
+    assert.deepEqual(texts.at(-1), ['old', 'faz X']);
+  });
+});
+
+test('when a waiting tab closes, its manager is told the prompt did not go', async () => {
+  fresh();
+  sessions = [tab('boss')];
+  await withAsking(async (texts) => {
+    await openHeld();
+    sessions = [tab('boss')];
+    await wait(1200);
+    assert.equal(texts.length, 1);
+    assert.equal(texts[0][0], 'boss');
+    assert.match(texts[0][1], /did NOT get its first prompt/);
+  });
+});
+
+test('the notice of a lost prompt waits for a manager that is at a question', async () => {
+  fresh();
+  sessions = [tab('boss')];
+  await withAsking(async (texts) => {
+    await openHeld();
+    sessions = [tab('boss', { status: 'waitingPermission' })];
+    await wait(2500);
+    assert.deepEqual(texts, []);
+    set('boss', { status: 'idle' });
+    await wait(5500);
+    assert.match(texts[0][1], /did NOT get its first prompt/);
+  });
+});
+
+test('a kept prompt that waits for you to leave the tab says so', async () => {
+  fresh();
+  sessions = [tab('boss')];
+  await withAsking(async (texts) => {
+    await openHeld();
+    set('new', { sessionId: 's-new', status: 'working', focused: true });
+    await wait(1200);
+    set('new', { status: 'idle' });
+    const row = await rowOf('new');
+    assert.equal(row.state, 'needs_you');
+    assert.match(row.now, /saia desta aba/);
+    set('new', { focused: false });
+    await wait(3000);
+    assert.deepEqual(texts.at(-1), ['new', 'faz X']);
+  });
+});
+
+test('an invalid manager model is said, not ignored', async () => {
+  fresh();
+  handlers.note['settings.changed']({ settings: { managerModel: 'claude opus' } });
+  const base = fake.request;
+  fake.request = async (m, p) => {
+    if (m === 'window.pick') return os.tmpdir();
+    if (m === 'window.input') return 'g';
+    if (m === 'session.openClaude') return { tabId: 'g1' };
+    return base(m, p);
+  };
+  const mark = calls.length;
+  try {
+    handlers.req['command.invoke']({ command: 'gerente', context: {} });
+    await wait(100);
+  } finally {
+    fake.request = base;
+    handlers.note['settings.changed']({ settings: {} });
+  }
+  assert.ok(since(mark, 'window.showBanner').some(([, p]) => /modelo inválido/.test(p.text)));
 });

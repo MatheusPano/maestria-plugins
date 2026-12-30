@@ -12,6 +12,9 @@ const CONFIRM_STEP_MS = 250;
 /** One open question per session: a new ask waits for the manager's answer (sessions_send) or for the user, at most this long. */
 const ASK_MS = 60 * 60 * 1000;
 
+const WAITING =
+  'Claude is asking the user something at startup in that tab (usually whether to trust the folder). The model and the prompt are kept and typed by themselves once the user answers: do not send them again. You are told here if the tab closes first.';
+
 const ok = (v) => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v) }] });
 const fail = (s) => ({ content: [{ type: 'text', text: String(s) }], isError: true });
 
@@ -76,18 +79,26 @@ async function open({ cwd, name, prompt, model }, ctx) {
   if (text) params.prompt = text;
   const asked = String(model || '').trim();
   if (asked && !modelOf.valid(asked)) throw new ToolError(`model inválido: ${asked}`);
-  const { tabId, model: set } = (await modelOf.openClaude(ctx.request, params, asked, { sleep: ctx.sleep })) || {};
+  const onTab = (id) => {
+    if (!parent) return;
+    ctx.links.add({ tabId: id, parent, name: label });
+    ctx.save();
+  };
+  const { tabId, model: set, first, late } = (await modelOf.openClaude(ctx.request, params, asked, { sleep: ctx.sleep, onTab })) || {};
   if (!tabId) throw new ToolError('A Maestria não devolveu a aba da sessão nova.');
-  if (parent) ctx.links.add({ tabId, parent, name: label });
+  if (late && ctx.hold) ctx.hold(tabId, first, late);
   const boss = parent ? ctx.links.nodes[parent] : null;
   const index = boss && !boss.guided && ctx.guide ? ctx.guide() : null;
-  if (index) boss.guided = true;
-  ctx.save();
+  if (index) {
+    boss.guided = true;
+    ctx.save();
+  }
   return ok({
     tabId,
     name: params.label,
     cwd: dir,
-    prompted: Boolean(text),
+    prompted: Boolean(text) && !late,
+    ...(late ? { waiting: WAITING } : {}),
     ...(asked ? { model: set } : {}),
     color: color ? colorOf(color).id : null,
     ...(index ? { managerGuide: index } : {}),
