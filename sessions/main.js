@@ -17,6 +17,7 @@ const { Revival, CONTINUE } = require('./lib/revive');
 const { facts } = require('./lib/facts');
 const compact = require('./lib/compact');
 const modelOf = require('./lib/model');
+const { wasStarted } = require('./lib/started');
 const guide = require('./lib/guide');
 const reminder = require('./lib/reminder');
 
@@ -85,7 +86,8 @@ async function request(method, params) {
 /** What a tab whose first prompt is still kept needs from you, or '' when it goes by itself. */
 function heldLabel(s) {
   if (s.exited || ![...state.held].some((n) => n.tabId === s.id)) return '';
-  if (!s.sessionId) return RESTING.has(s.status) ? 'responda o Claude ou mande um oi: o primeiro pedido vai depois' : 'confia nesta pasta?';
+  if (!s.sessionId && !wasStarted(s.id))
+    return RESTING.has(s.status) ? 'responda o Claude ou mande um oi: o primeiro pedido vai depois' : 'confia nesta pasta?';
   return s.focused && RESTING.has(s.status) ? 'saia desta aba: o primeiro pedido vai sozinho' : '';
 }
 const markHeld = (sessions) =>

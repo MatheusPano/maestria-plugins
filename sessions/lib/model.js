@@ -2,6 +2,7 @@
 // Opens a claude tab on a chosen model: the host's openClaude has no model option, so the plugin types /model into the fresh tab before the first prompt.
 
 const { RESTING } = require('./state');
+const { isStarted } = require('./started');
 
 // A tab restored by a Maestria restart is missing from the list for a moment: a kept prompt waits [gone] before it counts as closed.
 const limits = { ready: 30 * 1000, gone: 5 * 1000 };
@@ -23,8 +24,8 @@ async function typeFirst(request, tabId, { model, prompt }, sleep) {
 }
 
 /**
- * Waits for the tab [tabOf]() to take text: { how: 'ready' | 'closed' | 'waiting' (after [forMs]), touched }. Only a sessionId proves Claude
- * started: "ready" also shows up while it asks something at startup, and Enter would answer for you. Once you may have typed in it
+ * Waits for the tab [tabOf]() to take text: { how: 'ready' | 'closed' | 'waiting' (after [forMs]), touched }. Only a sessionId or
+ * [isStarted] proves Claude started: "ready" also shows up while it asks something at startup, and Enter would answer for you. Once you may have typed in it
  * ([touched]), it must also be out of focus.
  */
 async function untilStarted(request, tabOf, { sleep, step, goneMs, forMs = Infinity, touched = false }) {
@@ -35,7 +36,7 @@ async function untilStarted(request, tabOf, { sleep, step, goneMs, forMs = Infin
       const now = list.find((s) => s.id === tabOf());
       gone = !now || (now.exited && !now.hibernated) ? gone + step : 0;
       if (gone >= goneMs) return { how: 'closed', touched };
-      if (now && !now.exited && now.sessionId) {
+      if (now && !now.exited && (now.sessionId || (RESTING.has(now.status) && (await isStarted(now))))) {
         if (RESTING.has(now.status) && !(touched && now.focused)) return { how: 'ready', touched };
         touched = true;
       }
